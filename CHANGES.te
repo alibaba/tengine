@@ -1,12 +1,9 @@
-Upcoming Changes
+Changes with Tengine 3.2.0                                         04 Dec 2026
 
-    *) Change: updated core to nginx 1.31.10.
-
-    *) Security: fixed repeated posting of write events when the write chain
-       made no progress (CVE-2026-132779).
-
-
-Changes with Tengine 3.2.0                                         31 Jul 2026
+    *) Security: fixed CVE-2026-132779, excessive CPU usage caused by
+       repeated posting of write events when the write chain made no
+       sending progress, e.g. when using "ssl_early_data" or when
+       connecting to upstream servers over TLS (lianglli)
 
     *) Security: fixed CVE-2026-49975, HPACK/QPACK header decompression bomb
        in HTTP/1, HTTP/2 and HTTP/3 (lianglli)
@@ -84,6 +81,11 @@ Changes with Tengine 3.2.0                                         31 Jul 2026
     *) Feature: log the client SNI server name in SSL handshake errors
        (lianglli)
 
+    *) Feature: add new directive ssl_handshake_error_log_level to set the
+       log level of common client SSL errors during the handshake, while
+       errors after the handshake keep the native level, in both the http
+       and stream ssl modules (lianglli)
+
     *) Feature: add escape/unescape support for
        application/x-www-form-urlencoded (lianglli)
 
@@ -124,10 +126,10 @@ Changes with Tengine 3.2.0                                         31 Jul 2026
        over, or keep the previous layout by passing --prefix, --sbin-path,
        --conf-path and --pid-path explicitly (lianglli)
 
-    *) Change: update core to Nginx-1.31.9 (lianglli)
+    *) Change: update core to Nginx-1.31.10 (lianglli)
 
     *) Change: the control API listens on the address given by "-L", not the
-       "-l" of nginx 1.31.9, because "-l" already lists all directives in
+       "-l" of nginx 1.31.10, because "-l" already lists all directives in
        Tengine; the control API is built only with --with-control-api
        (lianglli)
 
@@ -173,6 +175,10 @@ Changes with Tengine 3.2.0                                         31 Jul 2026
        Transfer-Encoding, oversized or malformed Content-Length and chunk
        sizes, negative drain lengths, and a chunked-drain infinite loop
        (lianglli)
+
+    *) Bugfix: the random and consistent hash load balancing methods
+       ignored the health-check status, so peers marked down by
+       ngx_http_upstream_check_module were still selected (weizhixiong)
 
     *) Bugfix: fixed memory-safety errors in the mod_dubbo hessian2 decoder:
        a type confusion on a non-Map response payload, out-of-bounds reads on
