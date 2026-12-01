@@ -1,8 +1,5 @@
-待发布变更
-* 变更： 将核心升级至 nginx 1.31.10。
-* 安全： 修复写链在没有发送进展时反复重投递写事件的问题 (CVE-2026-132779)。
-
-Tengine 3.2.0 [2026-07-31]
+Tengine 3.2.0 [2026-12-04]
+* 安全： 修复CVE-2026-132779，写链在没有发送进展时反复重投递写事件导致的CPU占用过高，如启用ssl_early_data或通过TLS连接upstream时 (lianglli)
 * 安全： 修复CVE-2026-49975，HTTP/1、HTTP/2和HTTP/3的HPACK/QPACK头部解压炸弹 (lianglli)
 * 安全： 修复CVE-2026-9256，ngx_http_rewrite_module重叠捕获组导致的堆缓冲区溢出 (lianglli)
 * 安全： 修复CVE-2026-42945，ngx_http_rewrite_module转义错误导致的缓冲区溢出 (drawing)
@@ -28,6 +25,7 @@ Tengine 3.2.0 [2026-07-31]
 * 功能： 优化大规模upstream的round-robin选择性能，新增指令rr_discarded_range (lianglli)
 * 功能： upstream组内无可用server时返回502而非500，新增指令upstream_change_no_server_status (lianglli)
 * 功能： SSL握手错误日志中记录客户端SNI域名 (lianglli)
+* 功能： 新增指令ssl_handshake_error_log_level，设置TLS握手期间客户端常见SSL错误的日志级别，握手完成后的错误保持原生级别，http与stream模块均可用 (lianglli)
 * 功能： 新增application/x-www-form-urlencoded的转义与反转义支持 (lianglli)
 * 功能： X-Accel-Redirect内部跳转时保留客户端原始请求方法名 (lianglli)
 * 功能： 新增configure选项--with-http_dup_host，允许客户端发送重复的Host请求头 (lianglli)
@@ -37,8 +35,8 @@ Tengine 3.2.0 [2026-07-31]
 * 功能： 新增ngx_stream_upstream_check_module模块，为stream（四层）upstream提供主动健康检查；健康检查核心从ngx_http_upstream_check_module泛化并共享，HTTP与stream两侧共用一份共享内存zone、一套peer索引空间和一个check_status状态页 (lianglli)
 * 变更： stream ssl模块缺证书的启动报错同时提示ssl_enc_certificate与ssl_sign_certificate，与http模块文案对齐 (zhsnew)
 * 变更： 自助编译的默认安装路径由沿用nginx的命名改为tengine：前缀/usr/local/tengine、二进制sbin/tengine、配置conf/tengine.conf、pid文件logs/tengine.pid，与rpm、deb、apk包及容器镜像保持一致。旧版本安装在原路径下，make install不会覆盖它，旧二进制会继续运行；切换后请自行删除旧安装，或通过--prefix、--sbin-path、--conf-path、--pid-path显式保留原有布局 (lianglli)
-* 变更： 升级核心代码到Nginx-1.31.9版本 (lianglli)
-* 变更： control API的监听地址用-L指定，而非nginx 1.31.9的-l，因为Tengine的-l已用于列出所有指令；control API仅在--with-control-api时编译 (lianglli)
+* 变更： 升级核心代码到Nginx-1.31.10版本 (lianglli)
+* 变更： control API的监听地址用-L指定，而非nginx 1.31.10的-l，因为Tengine的-l已用于列出所有指令；control API仅在--with-control-api时编译 (lianglli)
 * 变更： 升级ngx_http_lua_module到0.10.29版本，支持PCRE2并与固定的lua-resty-core版本匹配，此前仅有PCRE2的环境下编译失败 (lianglli)
 * 变更： 默认拥塞控制算法由CUBIC改为BBR [XQUIC] (lurker-Chen)
 * 变更： ngx_http_tunnel_module改为可选编译，避免与ngx_http_proxy_connect_module冲突 (lianglli)
@@ -50,6 +48,7 @@ Tengine 3.2.0 [2026-07-31]
 * 修复： 健康检查状态改为按peer而非按地址继承，同一后端被多个upstream列出、或同时位于共用zone的HTTP与stream两侧时，reload后不再互相串换健康状态 (lianglli)
 * 修复： 修复"server ... resolve"动态解析peer未初始化check_index，导致其跟随index 0那个peer的健康状态、自身从未被探测的问题 (lianglli)
 * 修复： 收紧健康检查HTTP响应解析器对不可信对端字节的处理：Transfer-Encoding越界读与"chunked"误判、Content-Length与chunk size超长或非法、负数排空长度以及chunked排空死循环 (lianglli)
+* 修复： 修复random与consistent hash负载均衡忽略健康检查状态的问题，被ngx_http_upstream_check_module判定下线的peer不再被选中 (weizhixiong)
 * 修复： 修复mod_dubbo hessian2解码器的多处内存安全问题：非Map响应payload的类型混淆、截断多字节UTF-8的越界读、null标签未消费导致的死循环、引用对象重复释放、嵌套深度无限制以及拒绝payload时已解码对象泄漏 (lianglli)
 * 修复： 修复ngx_multi_upstream_module在连接关闭前先销毁内存池导致的释放后使用问题 (lianglli)
 * 修复： 修复round-robin初始化时重复链接peer导致backup peer自环的问题 (lianglli)
