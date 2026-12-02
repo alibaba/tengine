@@ -25,6 +25,10 @@ jobs:
           path: tengine
       - name: get dependencies
         run: |
+          # The Ubuntu EC2 mirrors intermittently return 503 / connection
+          # resets; retry the fetches instead of failing the whole job.
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
+          sudo apt update
           sudo apt install -y libpcre3 libpcre3-dev libevent-dev cmake
       - name: 'checkout luajit2'
         uses: actions/checkout@v7
