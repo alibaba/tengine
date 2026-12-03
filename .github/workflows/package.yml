@@ -6,7 +6,9 @@ name: package tengine
 #
 # On a tag push the packages are also published as GitHub release assets, which
 # is what makes them permanently and anonymously downloadable; workflow
-# artifacts expire after 90 days and require a login.
+# artifacts expire after 90 days and require a login. The RELEASE_DRAFT
+# repository variable keeps that release a draft instead, so the artifacts and
+# notes can be reviewed before anything shows up on the releases page.
 on:
   workflow_dispatch:
     inputs:
@@ -306,7 +308,11 @@ jobs:
 
   # Publish every package as a release asset. Unlike workflow artifacts these
   # never expire and need no GitHub login to download. Runs for release and
-  # pre-release tags alike; a pre-release tag is only marked as such.
+  # pre-release tags alike; a pre-release tag is only marked as such. With the
+  # RELEASE_DRAFT repository variable set to "true" the release is created as
+  # a draft: its assets stay invisible to the public until it is published by
+  # hand, and publishing it does not re-trigger this workflow because the tag
+  # already exists.
   release:
     needs: [package, verify]
     if: startsWith(github.ref, 'refs/tags/')
@@ -522,4 +528,6 @@ jobs:
             release-debug/*
           body_path: notes.md
           prerelease: ${{ steps.notes.outputs.prerelease }}
+          # Keep this rule identical to the one in docker.yml.
+          draft: ${{ vars.RELEASE_DRAFT == 'true' }}
           fail_on_unmatched_files: true
