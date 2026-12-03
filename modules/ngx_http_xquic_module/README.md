@@ -26,7 +26,7 @@ HTTP/3 集成测试验证的组合。未列出的组合不承诺兼容。
 | Tengine 版本 | 关键 XQUIC API 兼容范围 | 推荐并验证的 XQUIC 版本 | 说明 |
 | --- | --- | --- | --- |
 | 3.1.0 | v1.8.0 之前 | v1.6.0 | 使用不带 `xqc_engine_t` 参数的旧式 CID 和连接设置 API；不兼容 v1.8.0 及后续版本。 |
-| 3.2.0 and master | v1.8.0 through v1.9.8 | v1.9.8 | Uses the engine-scoped CID and connection settings API; v1.9.8 is the current packaging and CI baseline. |
+| 3.2.0 及 master | v1.8.0 至 v1.9.8 | v1.9.8 | 使用 engine-scoped CID 和连接设置 API；v1.9.8 是当前打包和 CI 基线。 |
 
 XQUIC v1.8.0 将 `xqc_scid_str`、`xqc_dcid_str` 和
 `xqc_server_set_conn_settings` 等接口改为接收 `xqc_engine_t`，这是两代
@@ -34,19 +34,19 @@ API 的兼容边界。使用发布包时应优先选择表中的推荐组合；A
 代表未经测试的版本组合具备完整的运行时兼容性。
 
 ```shell
-# Download Tongsuo; 8.5.0 in this example
+# 下载 Tongsuo，示例中下载 8.5.0 版本
 wget -c "https://github.com/Tongsuo-Project/Tongsuo/archive/refs/tags/8.5.0.tar.gz"
 tar -xf 8.5.0.tar.gz
 
-# Download xquic 1.9.8, the version verified against the current Tengine API
+# 下载与当前 Tengine API 兼容并经过验证的 xquic 1.9.8
 wget -c "https://github.com/alibaba/xquic/archive/refs/tags/v1.9.8.tar.gz"
 tar -xf v1.9.8.tar.gz
 
-# Download Tengine 3.0.0 or later; this example uses master.
+# 下载 Tengine 3.0.0 以上版本，示例从 master 获取最新版本，也可下载指定版本
 git clone git@github.com:alibaba/tengine.git
 
-# Build Tongsuo with the same lock ABI as auto/lib/openssl/make.
-# Its archives are embedded in libxquic.so, so PIC is required too.
+# 编译 Tongsuo，锁 ABI 须与 auto/lib/openssl/make 保持一致；
+# 其静态库会嵌入 libxquic.so，因此还需要 -fPIC
 cd Tongsuo-8.5.0
 ./config --prefix=/usr/local/babassl enable-ntls no-shared no-threads no-tests -fPIC
 make build_libs
@@ -56,20 +56,20 @@ export SSL_INC_PATH_STR="${PWD}/include"
 export SSL_LIB_PATH_STR="${PWD}/libssl.a;${PWD}/libcrypto.a"
 cd ../
 
-# Build xquic against the static archives above.
+# 基于上述静态库编译 xquic
 cd xquic-1.9.8/
 mkdir -p build; cd build
-# Add -DXQC_ENABLE_TESTING=1 to also build test_client for the probes below.
+# 追加 -DXQC_ENABLE_TESTING=1 可一并编出 test_client，用于后文的连通性验证
 cmake -G "Unix Makefiles" -DXQC_SUPPORT_SENDMMSG_BUILD=1 -DXQC_ENABLE_BBR2=1 -DXQC_ENABLE_RENO=1 -DSSL_TYPE="${SSL_TYPE_STR}" -DSSL_PATH="${SSL_PATH_STR}" -DSSL_INC_PATH="${SSL_INC_PATH_STR}" -DSSL_LIB_PATH="${SSL_LIB_PATH_STR}" ..
 make
-# Tengine rebuilds Tongsuo with its own options; do not reuse xquic's objects.
+# Tengine 会用自己的选项重新编译 Tongsuo，不要复用 xquic 的编译产物
 make -C ../../Tongsuo-8.5.0 clean
 cd ../../
 
-# Build Tengine.
+# 编译 Tengine
 cd tengine
 
-# xquic requires ngx_http_v2_module.
+# 注：xquic 依赖 ngx_http_v2_module，需要参数 --with-http_v2_module
 ./configure \
   --prefix=/usr/local/tengine \
   --sbin-path=sbin/tengine \
@@ -91,7 +91,7 @@ make install
 在 `pthread_rwlock_rdlock`，连带阻塞 HTTPS。修复后应使用全新的依赖构建目录，
 不能复用旧 `libxquic.so`；`packages/build/build-deps.sh` 会拒绝此类旧缓存。
 
-## TLS Regression Tests
+## TLS 回归测试
 
 构建单元测试直接执行依赖构建脚本，通过命令替身验证线程选项、旧缓存拒绝和
 失败构建的标记行为，无需下载或编译第三方依赖：
@@ -109,7 +109,7 @@ python3 -m venv /tmp/tengine-http3-client
 /tmp/tengine-http3-client/bin/pip install aioquic==1.2.0
 /tmp/tengine-http3-client/bin/python modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes_unit.py
 /tmp/tengine-http3-client/bin/python modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes.py --binary /usr/sbin/tengine
-# Alternatively, verify an installed package or release image in Docker.
+# 也可以改为验证已安装的包或 Docker 中的发布镜像
 /tmp/tengine-http3-client/bin/python modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes.py --image tengine-local:test
 ```
 
