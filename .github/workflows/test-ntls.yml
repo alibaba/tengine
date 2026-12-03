@@ -163,9 +163,14 @@ jobs:
       - name: repeated HTTP/3 and HTTPS handshakes with reuseport
         working-directory: tengine
         run: |
+          # The resty Makefiles install here unless LUA_LIB_DIR is overridden.
+          lualib=/usr/local/lib/lua
+          test -f "$lualib/resty/core.lua"
+          test -f "$lualib/resty/lrucache.lua"
           "${RUNNER_TEMP}/http3-client/bin/python" \
             modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes.py \
-            --binary /usr/local/tengine/sbin/tengine
+            --binary /usr/local/tengine/sbin/tengine \
+            --lua-package-path "$lualib/?.lua;$lualib/?/init.lua;;"
       - name: run xquic test cases
         working-directory: tengine
         env:

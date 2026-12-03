@@ -244,6 +244,13 @@ jobs:
          # Use the uninstalled binary and build-tree libraries, not /usr/sbin.
          . dist/deps-build/deps-env.sh
          export LD_LIBRARY_PATH="$TENGINE_XQUIC_LIB:$LUAJIT_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+         # Pure Lua modules are staged, not installed at TENGINE_LUALIB_DIR.
+         lualib="$PWD/dist/deps-build/staging$TENGINE_LUALIB_DIR"
+         test -f "$lualib/resty/core.lua"
+         test -f "$lualib/resty/lrucache.lua"
+         "${RUNNER_TEMP}/http3-client/bin/python" \
+           modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes_unit.py
          "${RUNNER_TEMP}/http3-client/bin/python" \
            modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes.py \
-           --binary "$PWD/objs/nginx"
+           --binary "$PWD/objs/nginx" \
+           --lua-package-path "$lualib/?.lua;$lualib/?/init.lua;;"

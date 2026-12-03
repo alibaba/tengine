@@ -7,8 +7,10 @@ import asyncio
 from pathlib import Path
 import re
 import ssl
+import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 from aioquic.asyncio import QuicConnectionProtocol, serve
 from aioquic.h3.connection import H3_ALPN, H3Connection
@@ -37,6 +39,67 @@ class FixtureServer(QuicConnectionProtocol):
             ])
             self.http.send_data(item.stream_id, self.fixture.body, end_stream=True)
             self.transmit()
+
+
+class ServerConfigurationTest(unittest.TestCase):
+    def config(self, **kwargs):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            regression.prepare_server(directory, "/regression", 4433, 4, **kwargs)
+            return (directory / "nginx.conf").read_text()
+
+    def test_package_and_image_config_loads_the_packaged_lua_runtime(self):
+        config = self.config()
+        self.assertIn(f'lua_package_path "{regression.DEFAULT_LUA_PACKAGE_PATH}";', config)
+        self.assertIn("/usr/share/tengine/lualib/?.lua", config)
+        self.assertNotIn("lua_load_resty_core", config)
+
+    def test_source_build_can_use_staged_runtime_paths(self):
+        path = "/build/staging/usr/share/tengine/lualib/?.lua;" \
+               "/build/staging/usr/share/tengine/lualib/?/init.lua;;"
+        self.assertIn(f'lua_package_path "{path}";', self.config(lua_package_path=path))
+
+    def test_ntls_job_can_use_the_resty_makefile_install_path(self):
+        path = "/usr/local/lib/lua/?.lua;/usr/local/lib/lua/?/init.lua;;"
+        self.assertIn(f'lua_package_path "{path}";', self.config(lua_package_path=path))
+
+    def test_non_lua_binary_has_no_lua_directives(self):
+        config = self.config(with_lua=False)
+        self.assertNotIn("lua_package_path", config)
+        self.assertNotIn("lua_load_resty_core", config)
+
+    def test_lua_path_is_quoted_as_one_nginx_argument(self):
+        path = '/build tree/"runtime"/?.lua;;'
+        config = self.config(lua_package_path=path)
+        self.assertIn('lua_package_path "/build tree/\\"runtime\\"/?.lua;;";', config)
+
+    def test_preflight_preserves_the_server_command_and_is_bounded(self):
+        command = ["nginx", "-p", "/regression/", "-c", "/regression/nginx.conf", "-e", "stderr"]
+        with mock.patch.object(regression.subprocess, "run") as run:
+            regression.check_server(command, Path("/regression"), None)
+        run.assert_called_once_with(command + ["-t"], stdout=None,
+                                    stderr=subprocess.STDOUT, check=True, timeout=20)
+        self.assertEqual(command[-1], "stderr")
+
+    def test_preflight_failure_and_timeout_do_not_start_the_server(self):
+        for target in ("--binary", "--image"):
+            for error in (subprocess.CalledProcessError(1, ["nginx", "-t"]),
+                          subprocess.TimeoutExpired(["nginx", "-t"], 20)):
+                with self.subTest(target=target, error=type(error).__name__), \
+                        mock.patch("sys.argv", ["regression", target, "test-target",
+                                               "--lua-package-path", "/runtime/?.lua;;"]), \
+                        mock.patch.object(regression, "prepare_server") as prepare, \
+                        mock.patch.object(regression.subprocess, "check_output",
+                                          return_value="ngx_http_xquic_module ngx_http_lua_module"), \
+                        mock.patch.object(regression.subprocess, "run", side_effect=error), \
+                        mock.patch.object(regression.subprocess, "Popen") as start, \
+                        mock.patch.object(regression, "print_server_logs") as logs:
+                    with self.assertRaisesRegex(RuntimeError, "configuration check failed"):
+                        regression.main()
+                    start.assert_not_called()
+                    logs.assert_called_once()
+                    self.assertEqual(prepare.call_args.kwargs["lua_package_path"], "/runtime/?.lua;;")
+                    self.assertTrue(prepare.call_args.kwargs["with_lua"])
 
 
 class RegressionClientTest(unittest.IsolatedAsyncioTestCase):
@@ -120,6 +183,12 @@ class RegressionClientTest(unittest.IsolatedAsyncioTestCase):
         self.tls_pid = b"54321"
         with self.assertRaisesRegex(AssertionError, "worker coverage"):
             await regression.exercise(self.port, 1, 1, 2, lambda: True)
+
+    async def test_exited_server_is_reported_as_a_startup_failure(self):
+        with mock.patch.object(regression, "https_request", new_callable=mock.AsyncMock,
+                               side_effect=ConnectionRefusedError):
+            with self.assertRaisesRegex(RuntimeError, "nginx exited before HTTPS readiness"):
+                await regression.exercise(self.port, 1, 1, 2, lambda: False)
 
 
 if __name__ == "__main__":

@@ -23,6 +23,12 @@ from aioquic.h3.connection import H3_ALPN, H3Connection
 from aioquic.h3.events import DataReceived, HeadersReceived
 
 
+# Custom test configurations do not inherit the package's tengine.conf.
+DEFAULT_LUA_PACKAGE_PATH = (
+    "/usr/share/tengine/lualib/?.lua;/usr/share/tengine/lualib/?/init.lua;;"
+)
+
+
 class HTTP3Client(QuicConnectionProtocol):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -70,7 +76,14 @@ def choose_port():
     raise RuntimeError("no free TCP/UDP port pair")
 
 
-def prepare_server(directory, prefix, port, workers, with_lua=True):
+def prepare_server(directory, prefix, port, workers, with_lua=True,
+                   lua_package_path=DEFAULT_LUA_PACKAGE_PATH):
+    # ngx_lua requires resty.core even when no Lua handler is configured.
+    # lua_load_resty_core off has been a no-op since ngx_lua 0.10.16.
+    lua_config = ""
+    if with_lua:
+        escaped_path = lua_package_path.replace("\\", "\\\\").replace('"', '\\"')
+        lua_config = f'lua_package_path "{escaped_path}";'
     directory.chmod(0o755)
     for subdir in ("logs", "client_body_temp", "proxy_temp", "fastcgi_temp", "uwsgi_temp", "scgi_temp"):
         (directory / subdir).mkdir()
@@ -113,7 +126,7 @@ http {{
     fastcgi_temp_path {prefix}/fastcgi_temp;
     uwsgi_temp_path {prefix}/uwsgi_temp;
     scgi_temp_path {prefix}/scgi_temp;
-    {'lua_load_resty_core off;' if with_lua else ''}
+    {lua_config}
     xquic_ssl_certificate {prefix}/rsa.test.crt;
     xquic_ssl_certificate_key {prefix}/rsa.test.key;
     {''.join(servers)}
@@ -178,7 +191,9 @@ async def exercise(port, rounds, workers, timeout, startup_alive, certificates=N
             await asyncio.wait_for(https_request(port, "rsa.test", cafile("rsa.test")), timeout)
             break
         except (OSError, asyncio.TimeoutError):
-            if not startup_alive() or time.monotonic() >= deadline:
+            if not startup_alive():
+                raise RuntimeError("nginx exited before HTTPS readiness")
+            if time.monotonic() >= deadline:
                 raise
             await asyncio.sleep(0.1)
     h3_pids, tls_pids = set(), set()
@@ -200,11 +215,32 @@ async def exercise(port, rounds, workers, timeout, startup_alive, certificates=N
           f"RSA/EC SNI, all {workers} workers responsive", flush=True)
 
 
+def print_server_logs(directory):
+    for filename in ("console.log", "logs/error.log", "logs/xquic.log"):
+        path = directory / filename
+        if path.exists():
+            print(f"--- {filename} ---\n{path.read_text(errors='replace')[-20000:]}", flush=True)
+
+
+def check_server(command, directory, console):
+    # Check syntax first; ngx_lua skips VM initialization under -t, so runtime
+    # dependency loading is still checked by the actual server startup below.
+    try:
+        subprocess.run(command + ["-t"], stdout=console, stderr=subprocess.STDOUT,
+                       check=True, timeout=20)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        print_server_logs(directory)
+        raise RuntimeError("nginx configuration check failed before TLS handshakes") from error
+
+
 def main():
     parser = argparse.ArgumentParser()
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument("--binary")
     target.add_argument("--image")
+    parser.add_argument("--lua-package-path", default=DEFAULT_LUA_PACKAGE_PATH,
+                        help="Lua module search path inside the server environment; "
+                             "override for uninstalled source builds")
     parser.add_argument("--rounds", type=int, default=32)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--timeout", type=float, default=5)
@@ -223,12 +259,14 @@ def main():
         prefix = "/regression" if args.image else str(directory)
         port = choose_port()
         prepare_server(directory, prefix, port, args.workers,
-                       with_lua="ngx_http_lua_module" in banner)
+                       with_lua="ngx_http_lua_module" in banner,
+                       lua_package_path=args.lua_package_path)
         command = [str(Path(args.binary).resolve())] if args.binary else [
             "docker", "run", "--rm", "--name", container, "--network", "host",
             "-v", f"{directory}:/regression", "--entrypoint", "/usr/sbin/tengine", args.image]
-        command += ["-p", prefix + "/", "-c", prefix + "/nginx.conf"]
+        command += ["-p", prefix + "/", "-c", prefix + "/nginx.conf", "-e", "stderr"]
         with (directory / "console.log").open("w") as console:
+            check_server(command, directory, console)
             process = subprocess.Popen(command, stdout=console, stderr=subprocess.STDOUT,
                                        start_new_session=True)
             try:
@@ -238,10 +276,7 @@ def main():
                 if re.search(r"\[emerg\]|worker process \d+ exited", errors):
                     raise AssertionError("worker exited or fatal error during handshakes")
             except BaseException:
-                for filename in ("console.log", "logs/error.log", "logs/xquic.log"):
-                    path = directory / filename
-                    if path.exists():
-                        print(f"--- {filename} ---\n{path.read_text(errors='replace')[-20000:]}", flush=True)
+                print_server_logs(directory)
                 raise
             finally:
                 # Graceful shutdown cannot finish when a worker is stuck in futex.

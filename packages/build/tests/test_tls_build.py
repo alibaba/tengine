@@ -246,6 +246,29 @@ class TLSReleaseCoverageTest(unittest.TestCase):
             self.assertIn(dimension, verify)
         self.assertIn("test_tls_repeated_handshakes.py", self.read(".github/scripts/verify-image.sh"))
 
+    def test_source_handshake_jobs_pass_the_actual_lua_runtime_path(self):
+        for path, job, lualib in (
+                (".github/workflows/compiler-warnings.yml", "strict-release",
+                 'lualib="$PWD/dist/deps-build/staging$TENGINE_LUALIB_DIR"'),
+                (".github/workflows/test-ntls.yml", "build-and-test",
+                 "lualib=/usr/local/lib/lua")):
+            with self.subTest(path=path):
+                config = self.job(self.read(path), job)
+                self.assertIn(lualib, config)
+                self.assertIn('test -f "$lualib/resty/core.lua"', config)
+                self.assertIn('test -f "$lualib/resty/lrucache.lua"', config)
+                self.assertIn('--lua-package-path "$lualib/?.lua;$lualib/?/init.lua;;"', config)
+                self.assertIn("test_tls_repeated_handshakes_unit.py", config)
+                self.assertNotIn("continue-on-error", config)
+
+    def test_package_perl_config_keeps_the_required_lua_runtime_path(self):
+        verify = self.job(self.read(".github/workflows/package.yml"), "verify")
+        perl_config = verify[verify.index('mod=$(ls /usr/lib*/tengine/modules/'):
+                             verify.index('/usr/sbin/tengine -t -c /tmp/perl.conf')]
+        self.assertIn("lua_package_path", perl_config)
+        self.assertIn("/usr/share/tengine/lualib/?.lua", perl_config)
+        self.assertNotIn("lua_load_resty_core", perl_config)
+
     def test_package_install_shell_and_full_source_example_parse(self):
         workflow = self.read(".github/workflows/package.yml")
         verify = self.job(workflow, "verify")

@@ -264,8 +264,8 @@ jobs:
             # --env-relative-to keeps those three arguments relative.
             ! grep -qE -- "--with-(openssl|xquic-(inc|lib))=/" /tmp/banner \
                 || { echo "LEAK: absolute build path in banner"; exit 1; }
-            # resty.core is loaded during startup, so a passing -t also proves
-            # lua_package_path points at the packaged lualib directory.
+            # Check syntax here. ngx_lua skips VM initialization under -t;
+            # the handshake step below checks the packaged Lua runtime on startup.
             /usr/sbin/tengine -t
             #
             # The perl subpackage came in with the glob above. Loading it is the
@@ -282,6 +282,7 @@ jobs:
                 "load_module $mod;" \
                 "events {}" \
                 "http {" \
+                "    lua_package_path \"/usr/share/tengine/lualib/?.lua;/usr/share/tengine/lualib/?/init.lua;;\";" \
                 "    perl_set \$answer \"sub { return 42; }\";" \
                 "    server { listen 8080; }" \
                 "}" > /tmp/perl.conf
