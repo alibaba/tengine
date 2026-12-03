@@ -86,7 +86,10 @@ These packages install alongside a distribution nginx without conflicting. See [
 ### From source
 Tengine can be downloaded at [https://tengine.taobao.org/download/tengine.tar.gz](https://tengine.taobao.org/download/tengine.tar.gz). You can also checkout the latest source code from GitHub at [https://github.com/alibaba/tengine](https://github.com/alibaba/tengine)
 
-To install Tengine, just follow these three steps:
+基础源码安装使用以下三步。裸 `./configure` 默认启用 HTTP SSL，并检测系统 OpenSSL；
+它不会自动编译 Tongsuo，也不会加载 `ngx_http_xquic_module`、启用 HTTP/3 或 Lua。
+因此这条默认路径没有本次 Tengine/xquic 跨 TLS 库的锁 ABI 问题，但需要系统提供
+编译器及 OpenSSL、PCRE、zlib 的开发依赖。
 ```bash
 ./configure
 make
@@ -126,18 +129,38 @@ If you want to know all the _'configure'_ options, you should run __'./configure
 >     --pid-path=/usr/local/nginx/logs/nginx.pid
 > ```
 
-A plain `./configure` builds without Tongsuo, xquic and Lua -- those need their own libraries. To reproduce the full feature set of the released packages and images, use the packaging helpers:
+#### Full-feature source build
+
+要在 Linux 上编译发布包与镜像的完整功能集，需要 CMake、C++ 编译器、Perl、curl 和
+上述开发依赖。推荐使用同一套打包辅助脚本，并为每次构建创建独立的依赖与对象目录：
 
 ```bash
-packages/build/fetch-deps.sh                       # download pinned sources
-packages/build/build-deps.sh --libdir /usr/lib/tengine
-. dist/deps-build/deps-env.sh
+packages/build/fetch-deps.sh --outdir dist/deps
+build_dir=$(mktemp -d "$PWD/dist/tengine-tls.XXXXXX")
+packages/build/build-deps.sh --workdir "$build_dir" \
+    --libdir /usr/lib/tengine --env-relative-to "$PWD"
+. "$build_dir/deps-env.sh"
 ./configure $(sh packages/build/configure-args.sh) \
+    --builddir="$build_dir/objs" \
     --with-cc-opt="-Wno-error" \
     --with-ld-opt="$(sh packages/build/configure-args.sh --print-ld-opt)" \
     --with-openssl-opt="$(sh packages/build/configure-args.sh --print-openssl-opt)"
 make
+LD_LIBRARY_PATH="$TENGINE_XQUIC_LIB:$LUAJIT_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    "$build_dir/objs/nginx" -V
 ```
+
+这段示例只编译与检查二进制，采用系统包的 FHS 路径，不是前面的默认 prefix 安装。
+完整安装还需部署 `staging` 中的私有库与 Lua 运行时、创建 `tengine` 账号及配置运行目录；
+建议使用 [packages/build/README.md](packages/build/README.md) 的 `build.sh auto` 构建
+原生包，再用发行版包管理器安装。
+
+辅助脚本会以 `enable-ntls no-shared no-threads no-tests -fPIC` 构建供 xquic 静态嵌入的
+Tongsuo，与 Tengine 自身 TLS 的 `no-threads` 锁 ABI 保持一致。自行编译 xquic 时也必须
+保持 TLS 版本及配置一致，不能混用系统 OpenSSL 或旧的 `libxquic.so`。修复前使用这套
+完整功能辅助脚本构建的产物存在同样风险；脚本现在会拒绝旧缓存，不要手工补安全标记。
+升级必须重新构建并替换二进制与私有库，完整重启服务，不能仅 reload。详见打包说明的
+[TLS Build Safety](packages/build/README.md#tls-build-safety)。
 
 ## Documentation
 The homepage of Tengine is at [https://tengine.taobao.org/](https://tengine.taobao.org/)

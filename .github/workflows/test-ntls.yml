@@ -2,9 +2,10 @@ name: test tengine ntls and xquic
 
 on:
   push:
-    branches: [ master ]
+    branches: [ master, 'tengine-*-dev' ]
   pull_request:
-    branches: [ master ]
+    branches: [ master, 'tengine-*-dev' ]
+  workflow_dispatch:
 
 jobs:
   build-and-test:
@@ -81,7 +82,8 @@ jobs:
         env:
           CC: ${{ matrix.compiler.CC }}
         run: |
-          ./config --prefix=${RUNNER_TEMP}/tongsuo enable-ntls no-shared
+          # Match auto/lib/openssl/make: certificate objects cross TLS copies.
+          ./config --prefix=${RUNNER_TEMP}/tongsuo enable-ntls no-shared no-threads -fPIC
           make -s -j4
           make install_sw
           make clean
@@ -149,6 +151,21 @@ jobs:
           TEST_NGINX_LEAVE: 1
         run: |
           prove -Itests/nginx-tests/nginx-tests/lib/ modules/ngx_tongsuo_ntls/t
+      - name: install independent HTTP/3 regression client
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/http3-client"
+          "${RUNNER_TEMP}/http3-client/bin/pip" install aioquic==1.2.0
+      - name: independent HTTP/3 client assertion and timeout unit tests
+        working-directory: tengine
+        run: |
+          "${RUNNER_TEMP}/http3-client/bin/python" \
+            modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes_unit.py
+      - name: repeated HTTP/3 and HTTPS handshakes with reuseport
+        working-directory: tengine
+        run: |
+          "${RUNNER_TEMP}/http3-client/bin/python" \
+            modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes.py \
+            --binary /usr/local/tengine/sbin/tengine
       - name: run xquic test cases
         working-directory: tengine
         env:

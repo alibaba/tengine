@@ -33,12 +33,17 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       timestamp: ${{ steps.ts.outputs.value }}
+      matrix: ${{ steps.matrix.outputs.value }}
     steps:
       - name: pin build timestamp
         id: ts
         run: echo "value=$(date +%Y%m%d%H%M%S)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@v7
+
+      - name: generate the complete build and installation matrix
+        id: matrix
+        run: echo "value=$(packages/build/build.sh --print-matrix)" >> "$GITHUB_OUTPUT"
 
       - name: fetch and verify the pinned dependency sources
         run: packages/build/fetch-deps.sh --outdir dist/deps
@@ -71,31 +76,7 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      matrix:
-        arch:
-          - x86_64
-          - aarch64
-        target:
-          - el7
-          - el8
-          - el9
-          - el10
-          - anolis8
-          - anolis23
-          - openeuler2203
-          - openeuler2403
-          - sles15
-          - sles16
-          - debian11
-          - debian12
-          - debian13
-          - ubuntu2204
-          - ubuntu2404
-          - ubuntu2604
-          - alpine321
-          - alpine322
-          - alpine323
-          - alpine324
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -190,29 +171,16 @@ jobs:
             dist/*.apk
           if-no-files-found: error
 
-  # Smoke-test one package of every format per architecture: install it, check
-  # the binary name and config path, that the config actually parses, and that
-  # the three bundled subsystems really are in the build.
-  #
-  # All three formats are covered because the parts under test are three
-  # independent implementations, not one shared script: the spec, debian/rules
-  # and the APKBUILD each lay out the private libdir and split the perl
-  # subpackage on their own. Alpine is the odd one out twice over -- musl, and
-  # the only format whose subpackages are carved out of the install tree by hand
-  # (amove plus two install calls in mod_perl()).
+  # Install every target on its matching distro and native architecture.
+  # A banner and -t alone cannot detect a TLS lock ABI mismatch; every package
+  # must also complete repeated HTTP/3 and HTTPS handshakes before release.
   verify:
-    needs: package
+    needs: [prepare, package]
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { arch: x86_64,  target: el9,        image: 'rockylinux:9', kind: rpm }
-          - { arch: aarch64, target: el9,        image: 'rockylinux:9', kind: rpm }
-          - { arch: x86_64,  target: ubuntu2404, image: 'ubuntu:24.04', kind: deb }
-          - { arch: aarch64, target: ubuntu2404, image: 'ubuntu:24.04', kind: deb }
-          - { arch: x86_64,  target: alpine324,  image: 'alpine:3.24',  kind: apk }
-          - { arch: aarch64, target: alpine324,  image: 'alpine:3.24',  kind: apk }
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       # The tree these packages were built from. check-pinned-versions.sh reads
       # src/core/nginx.h and packages/build/deps.env out of it and holds the
@@ -227,15 +195,44 @@ jobs:
 
       - name: install and check (${{ matrix.kind }}, ${{ matrix.arch }})
         run: |
-          docker run --rm -v "$PWD/pkgs:/pkgs:ro" -v "$PWD:/src:ro" ${{ matrix.image }} sh -euc '
+          docker run --name tengine-package-verify -v "$PWD/pkgs:/pkgs:ro" -v "$PWD:/src:ro" ${{ matrix.image }} sh -euc '
             export DEBIAN_FRONTEND=noninteractive
             # `uname -m` keeps the glob off the .src.rpm that rpmbuild -ba emits.
             # --allow-untrusted is unconditional for the apk: the build signs
             # with a key this container has no public half of -- a throwaway one
             # when APK_PRIVKEY is unset, the release key otherwise.
             case "${{ matrix.kind }}" in
-                rpm) dnf -y install /pkgs/*."$(uname -m)".rpm ;;
-                deb) apt-get update -qq && apt-get install -y /pkgs/*.deb ;;
+                rpm)
+                    if command -v zypper >/dev/null 2>&1; then
+                        zypper --non-interactive --no-gpg-checks install /pkgs/*."$(uname -m)".rpm
+                    elif command -v dnf >/dev/null 2>&1; then
+                        # Use the same reachable openEuler repositories as the builder.
+                        if grep -qi "^ID=\"\{0,1\}openEuler" /etc/os-release; then
+                            sed -i -e "s|^metalink=|#metalink=|" \
+                                -e "s|^baseurl=https\{0,1\}://repo\.openeuler\.org/|baseurl=https://repo.huaweicloud.com/openeuler/|" \
+                                -e "s|^gpgkey=https\{0,1\}://repo\.openeuler\.org/|gpgkey=https://repo.huaweicloud.com/openeuler/|" \
+                                /etc/yum.repos.d/*.repo
+                        fi
+                        dnf -y install /pkgs/*."$(uname -m)".rpm
+                    else
+                        # CentOS 7 includes yum, not dnf, and uses archived repositories.
+                        sed -i -e "s/^mirrorlist=/#mirrorlist=/" \
+                            -e "s|^#*baseurl=http://mirror.centos.org|baseurl=http://vault.centos.org|" \
+                            /etc/yum.repos.d/CentOS-*.repo
+                        yum -y install /pkgs/*."$(uname -m)".rpm
+                    fi
+                    ;;
+                deb)
+                    if grep -q "^VERSION_CODENAME=bullseye" /etc/os-release; then
+                        for f in /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources; do
+                            [ -f "$f" ] || continue
+                            sed -i -e "s|https\{0,1\}://deb.debian.org/debian|http://archive.debian.org/debian|g" \
+                                -e "s|https\{0,1\}://security.debian.org/debian-security|http://archive.debian.org/debian-security|g" "$f"
+                        done
+                        printf "%s\n" "Acquire::Check-Valid-Until \"false\";" > /etc/apt/apt.conf.d/99archive
+                    fi
+                    apt-get update -qq && apt-get install -y /pkgs/*.deb
+                    ;;
                 apk) apk add --no-cache --allow-untrusted /pkgs/*.apk ;;
             esac
             test -x /usr/sbin/tengine
@@ -290,6 +287,21 @@ jobs:
                 "}" > /tmp/perl.conf
             /usr/sbin/tengine -t -c /tmp/perl.conf
           '
+
+      - name: repeated HTTP/3 and HTTPS handshakes against installed packages
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/http3-client"
+          "${RUNNER_TEMP}/http3-client/bin/pip" install aioquic==1.2.0
+          # Snapshot the tested installation. No compiler or client libraries
+          # are added to it, and the client runs independently on the runner.
+          docker commit tengine-package-verify tengine-package-verify
+          "${RUNNER_TEMP}/http3-client/bin/python" \
+            modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes.py \
+            --image tengine-package-verify
+
+      - name: remove package verification container
+        if: always()
+        run: docker rm -f tengine-package-verify || true
 
   # Publish every package as a release asset. Unlike workflow artifacts these
   # never expire and need no GitHub login to download. Runs for release and

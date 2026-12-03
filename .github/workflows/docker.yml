@@ -156,6 +156,20 @@ jobs:
       # file name carries the variant AND the arch because the manifest job
       # downloads with merge-multiple, which flattens every artifact into one
       # directory -- same-named files would overwrite each other.
+      - name: install independent HTTP/3 regression client
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/http3-client"
+          "${RUNNER_TEMP}/http3-client/bin/pip" install aioquic==1.2.0
+
+      # Fail before manifest moves any user-facing release or rolling tag.
+      - name: verify pushed digests before tagging
+        if: needs.meta.outputs.push == 'true'
+        env:
+          HTTP3_PYTHON: ${{ runner.temp }}/http3-client/bin/python
+        run: |
+          ./.github/scripts/verify-image.sh "${{ needs.meta.outputs.image }}@${{ steps.push.outputs.digest }}"
+          ./.github/scripts/verify-image.sh "${{ needs.meta.outputs.image }}@${{ steps.push_perl.outputs.digest }}" --variant perl
+
       - name: record digests
         if: needs.meta.outputs.push == 'true'
         run: |
@@ -201,6 +215,8 @@ jobs:
 
       - name: verify the local images
         if: needs.meta.outputs.push != 'true'
+        env:
+          HTTP3_PYTHON: ${{ runner.temp }}/http3-client/bin/python
         run: |
           ./.github/scripts/verify-image.sh tengine-local:test
           ./.github/scripts/verify-image.sh tengine-local:test-perl --variant perl
@@ -297,8 +313,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: install independent HTTP/3 regression client
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/http3-client"
+          "${RUNNER_TEMP}/http3-client/bin/pip" install aioquic==1.2.0
+
       - name: pull and verify
         env:
+          HTTP3_PYTHON: ${{ runner.temp }}/http3-client/bin/python
           IMAGE: ${{ needs.meta.outputs.image }}
           VERSION: ${{ needs.meta.outputs.version }}
           VARIANT: ${{ matrix.variant }}

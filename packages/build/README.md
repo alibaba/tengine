@@ -1,4 +1,4 @@
-# Tengine 发行版打包与容器镜像
+# Tengine Packages and Container Images
 
 从当前源码树构建 Tengine 的原生系统包与容器镜像。所有平台、所有镜像共用一份
 configure 参数（[configure-args.sh](configure-args.sh)），因此不同发行版产出的
@@ -111,12 +111,12 @@ packages/build/build.sh docker el9 --platform linux/arm64
 **不在日常 push/PR 上触发**：每个目标要编 Tongsuo（两遍）、xquic、LuaJIT 与
 Tengine，40 个 job 全跑一遍代价很高，因此仅：
 
-- push tag `tengine-*` 时自动触发（并发布 Release）
+- push tag `[0-9]+.[0-9]+.[0-9]+*` 或 `tengine-*` 时自动触发（并发布 Release）
 - 手动 `workflow_dispatch`（可传 `dist_tag`，如 `.el7u2`）
 
 矩阵为 20 目标 × 2 架构 = 40 个 job，单 job `timeout-minutes: 150`。`aarch64` 跑在
 原生 `ubuntu-24.04-arm` runner（QEMU 模拟会让单次编译慢 5~10 倍）。`fedora`
-与 `sles12` 未进矩阵，需要时用 `build.sh docker <目标>`。
+未进矩阵，需要时用 `build.sh docker fedora`。
 
 `fedora` 刻意不进矩阵：nginx 官方包支持清单本就不含 Fedora，而 `fedora:latest`
 是 rolling tag，每半年换一个大版本，产出的 `%dist`（`.fc43` 之类）会随之漂移，
@@ -143,9 +143,8 @@ Ubuntu 22.04/24.04/26.04、SLES 15 SP6+/16、Alpine 3.21~3.24，均双架构）�
 > 的 bootstrap 安装命令统一由 `retry_install` 重试 4 次（10s 起指数退避），已下载的包
 > 留在 cache 里，重试只补缺失的部分。
 
-**只有 `el7` + `aarch64` 标记 `continue-on-error`**：CentOS 7 EOL 后镜像源迁到
-`vault.centos.org`，其主树只有 x86_64，aarch64 归档在 `/altarch/` 另一路径下，
-bootstrap 的源改写没覆盖，该组合不可能成功。
+全部目标和架构都不设置 `continue-on-error`，任何构建或验收失败都会阻止发布。
+CentOS 7 的源改写保留原始 `/altarch/` 路径，构建与装包验收均使用归档源。
 
 **`el7` + `x86_64` 不免检。** 完备功能集上一次实测可用 gcc 4.8.5 编出，当时 pin 的是
 Tongsuo 8.4.0（OpenSSL 3.0.3 基线），xquic 的 `-std=gnu11` 及其自带 `-Werror` 也没有
@@ -159,14 +158,14 @@ tarball（只需 glibc 2.17，el7 满足）；`build.sh` 会发现这个 CMake �
 > `build.sh rpm --dist .el7u2` 即可 —— 已实测产出 4.9 MB 的完备功能集包
 > （Tongsuo 静态链入、`libxquic.so` 与 `libluajit` 随包、`resty.core` 可加载）。
 
-前置 `prepare` job 做两件事：钉住整个 run 共享的时间戳（36 个包 Release 号一致），
-以及跑一次 [fetch-deps.sh](fetch-deps.sh) 把 pin 的依赖源码下载校验后上传为
-artifact —— 36 个矩阵 job 各自下载它，既省 36 次重复下载，又保证全矩阵编译的是
-同一份字节。
+前置 `prepare` job 钉住整个 run 共享的时间戳，运行
+`build.sh --print-matrix` 从 `ALL_TARGETS` 与 `docker_image()` 生成统一矩阵，并跑一次
+[fetch-deps.sh](fetch-deps.sh) 下载、校验和上传依赖源码。40 个构建 job 各自下载同一份
+artifact，保证全矩阵编译的是同一份字节。
 
-`verify` job 另取 6 个组合（el9 / ubuntu2404 / alpine324 × x86_64/aarch64）实机装包 ——
-rpm、deb、apk 是 spec、`debian/rules`、`APKBUILD` 三套独立实现，私有 libdir 布局与
-perl 子包拆分各写各的，Alpine 还多一层 musl 差异，因此三种格式都要实测。每个组合校验：
+`package` 与 `verify` 消费完全相同的矩阵：20 个目标 × x86_64/aarch64，全部 40 个
+组合都在匹配的发行版容器内装包验收，不再只抽测代表发行版。rpm、deb、apk 的私有
+libdir、Perl 子包和 glibc/musl 均需验证；新增发布目标会同时进入构建与验收。每个组合校验：
 
 - `/usr/sbin/tengine` 与 `/etc/tengine/tengine.conf` 存在；
 - `tengine -V` 的 banner 里含 `ngx_tongsuo_ntls` / `ngx_http_xquic_module` /
@@ -180,7 +179,11 @@ perl 子包拆分各写各的，Alpine 还多一层 musl 差异，因此三种�
 - perl 子包（rpm/deb 的 `tengine-module-perl`、apk 的 `tengine-mod-perl`）里的
   `ngx_http_perl_module.so` 能被 `load_module` 配一条 `perl_set` 真正加载 —— XS
   对象缺失或放错位置，只在配置解析阶段建解释器时才暴露；该 `.so` 的路径随 libdir
-  而变（RHEL 家族在 `lib64`，deb/apk 在 `lib`），校验时用通配符取它。
+  而变（RHEL 家族在 `lib64`，deb/apk 在 `lib`），校验时用通配符取它；
+- 安装后的二进制与随包 `libxquic.so` 完成 64 次全新 HTTP/3 和 64 次 HTTPS 连接，
+  交替验证 RSA/EC 证书与 SNI，并要求四个 `reuseport` worker 都响应；运行期间不重试、
+  不回退协议，超时、证书错误、worker 退出或覆盖缺失均阻止发布。独立 `aioquic==1.2.0`
+  客户端运行在 runner 上，不向被测包安装编译器或客户端依赖。
 
 注意 banner 里没有可识别 Tongsuo 的版本串：它的 `OPENSSL_VERSION_TEXT` 只是其所基于
 的 OpenSSL 版本号，nginx 也从不打印 `TONGSUO_VERSION_TEXT`。
@@ -216,7 +219,7 @@ LuaJIT 不在此列：它经 `--with-cc-opt` / `--with-ld-opt` 传入，各发�
 
 ### Release 发布（tag 触发）
 
-`release` job 在 tag 上跑：下载全部 36 份 artifact →
+`release` job 依赖全部构建与验收成功，在 tag 上跑：下载全部 40 份包 artifact →
 [collect-release.sh](collect-release.sh) 扁平化 → `softprops/action-gh-release`
 上传为 **Release assets**。
 
@@ -292,7 +295,7 @@ Tongsuo + xquic 编译，两个变体在 buildx 里共享全部 builder 层。
   `load_module`；`verify` job 会实机加载一次，见上文。
 
 发布由 [docker.yml](../../.github/workflows/docker.yml) 负责，触发与打包一致
-（tag `tengine-*` 自动，`workflow_dispatch` 手动且默认只构建不推送）：
+（版本 tag 或 `tengine-*` 自动，`workflow_dispatch` 手动且默认只构建不推送）：
 
 - 每个 flavor × 架构在原生 runner 上构建，**按 digest 推送**，再由 `manifest` job
   用 `docker buildx imagetools create` 合成 multi-arch tag，注册表里不留架构专用 tag
@@ -302,7 +305,9 @@ Tongsuo + xquic 编译，两个变体在 buildx 里共享全部 builder 层。
   会互相竞争。digest 按 `<变体>-<架构>` 命名放进同一 artifact，`manifest` job 按前缀取用
 - **RC 不动 `latest` / `alpine` / `3.2` / `3` 等滚动 tag**（避免 `docker pull tengine`
   拉到预发布），但 RC 的版本化 tag 与正式版一样永久留在 ghcr
-- `verify` job 把发布出去的 tag 拉回来跑
+- Debian/Alpine × amd64/arm64 × 默认/Perl 共 8 个镜像全部执行 HTTP/3 与 HTTPS 握手
+  回归。发布路径先验证未标记 digest，全部成功后 `manifest` 才更新版本与滚动 tag；
+  手动仅构建路径直接验证本地镜像。`verify` job 还会把发布出去的 tag 拉回来跑
   [verify-image.sh](../../.github/scripts/verify-image.sh)：断言三模块编入、Tongsuo
   在位、banner 与 pin 的依赖基线一致（复用打包一节的
   [check-pinned-versions.sh](../../.github/scripts/check-pinned-versions.sh)）、
@@ -452,7 +457,7 @@ upstream_session_sticky、upstream_vnswrr、user_agent、multi_upstream、slab_s
 
 | 依赖 | 版本 | 说明 |
 |---|---|---|
-| Tongsuo | `8.5.0` | OpenSSL 3.5.4 基线；`enable-ntls no-shared -fPIC` |
+| Tongsuo | `8.5.0` | OpenSSL 3.5.4 基线；`enable-ntls no-shared no-threads no-tests -fPIC` |
 | xquic | `v1.9.8` | cmake `-DSSL_TYPE=babassl`，需 CMake ≥ 3.5 |
 | luajit2 | `v2.1-20260724` | openresty fork，`CFLAGS=-fPIC` |
 | lua-resty-core | `v0.1.32` | **必需**，缺它 tengine 直接起不来 |
@@ -465,6 +470,35 @@ upstream_session_sticky、upstream_vnswrr、user_agent、multi_upstream、slab_s
 [test-ntls.yml](../../.github/workflows/test-ntls.yml) 一致：LuaJIT → Tongsuo →
 xquic（用 Tongsuo 的静态库）→ `make clean` 后把 Tongsuo 源码树交给 Tengine 的
 `--with-openssl` 二次编译。
+
+### TLS Build Safety
+
+所有 RPM（含本机 Fedora、Alibaba Cloud Linux 与 RHEL/SUSE 派生系统）、deb、apk
+及两个 Dockerfile 的默认/Perl 变体均调用同一个 `build-deps.sh`。修复前缺少
+`no-threads` 的配方会让 `libxquic.so` 内嵌线程版 Tongsuo，而 Tengine 的
+`auto/lib/openssl/make` 以 `no-threads` 二次构建 TLS 库。证书回调跨库传递
+`EVP_PKEY`、`X509` 等对象，线程锁 ABI 不一致可能使 HTTP/3 握手卡死，并阻塞同一
+worker 的 HTTPS；风险不限于 Debian，也不能靠 `tengine -V` 或 `tengine -t` 排除。
+
+当前配方统一使用上表的选项。`--with-threads` 是 Tengine 的线程池开关，不等于
+Tongsuo 的线程配置，不需要关闭。手动构建 xquic 时也必须使用同版本、相同配置的
+TLS 静态库；不能把系统 OpenSSL 或旧 `libxquic.so` 混入这套静态 Tongsuo 构建。
+
+从修复前构建升级时，使用全新 `--workdir` 与 `--staging`。脚本会拒绝没有
+`.tengine-no-threads` 标记的旧 TLS/xquic 缓存；不要手工补标记。依赖源码 tarball
+经 sha256 校验后可以复用，已编译的库和旧镜像不能靠文档修改自动修复。必须重新构建、
+替换二进制与 `libxquic.so`，并完整重启所有 master/worker；仅 reload 不足以替换旧进程
+映射的库。Dockerfile 的 `COPY . .` 会让脚本改动使 builder 缓存失效；排查旧镜像时
+可用 `docker build --no-cache` 强制重建。
+
+构建回归测试在日常源码 CI 中执行：
+
+```sh
+python3 packages/build/tests/test_tls_build.py
+```
+
+完整装包与镜像验收只在对应的 tag 或手动 workflow 运行时执行；接入测试不代表已有
+Release 附件或注册表标签已经被重新发布。
 
 ### 包内布局
 
