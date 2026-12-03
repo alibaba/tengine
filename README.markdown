@@ -15,9 +15,9 @@
 
 
 ## Introduction
-Tengine is a high-performance web server and reverse proxy originated by [Taobao](https://en.wikipedia.org/wiki/Taobao), the largest e-commerce website in Asia. It offers HTTP/3, Kubernetes Ingress support, zero-downtime dynamic configuration, active upstream health checks, and NTLS/TLCP (SM2/SM3/SM4), while remaining 100% compatible with [nginx](https://nginx.org). Tengine has proven to be very stable and efficient on some of the top 100 websites in the world, including [taobao.com](https://www.taobao.com) and [tmall.com](https://www.tmall.com).
+Tengine is a high-performance web server and reverse proxy originally developed by [Taobao](https://en.wikipedia.org/wiki/Taobao), the largest e-commerce website in Asia. It offers HTTP/3, Kubernetes Ingress support, zero-downtime dynamic configuration, active upstream health checks, and NTLS/TLCP (SM2/SM3/SM4), while remaining 100% compatible with [nginx](https://nginx.org). Tengine has proven to be very stable and efficient on some of the top 100 websites in the world, including [taobao.com](https://www.taobao.com) and [tmall.com](https://www.tmall.com).
 
-Tengine has been an open source project since December 2011. It is being actively developed by the Tengine team, whose core members are from Taobao, Sogou and other Internet companies. Tengine is a community effort and everyone is encouraged to [get involved](https://github.com/alibaba/tengine).
+Tengine has been an open-source project since December 2011. It is being actively developed by the Tengine team, whose core members are from Taobao, Sogou and other Internet companies. Tengine is a community effort and everyone is encouraged to [get involved](https://github.com/alibaba/tengine).
 
 ## Features
 * All features of nginx-1.31.10 are inherited, i.e., it is 100% compatible with nginx.
@@ -25,20 +25,20 @@ Tengine has been an open source project since December 2011. It is being activel
 * HTTP/3 support (QUIC v1 and draft-29) with [xquic](https://github.com/alibaba/xquic), including connection management and multiplexing for lower latency and higher resilience to packet loss on unstable networks.
 * High-speed UDP transmission with kernel-bypass.
 * Dynamically configure different TLS protocols for different server names with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
-* Dynamically configure timeout setting, SSL Redirects, CORS and enabling/disabling robots for the server and location with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
+* Dynamically configure timeout settings, SSL redirects, CORS and whether robots are allowed at the server and location levels with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
 * Dynamically configure HTTP routing based on multiple values of a specific header, cookie or query parameter with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
-* Dynamically configure HTTP routing based on multiple upstream according to weight with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
+* Dynamically configure weighted HTTP routing across multiple upstreams with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
 * Dynamically configure HTTP routing based on modulo operation for a specific header, cookie or query parameter with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
-* Dynamically configure HTTP routing to add/append custom header or add query parameter in the HTTP request to the upstream with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
-* Dynamically configure HTTP routing to add custom header in the HTTP response to the client with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
-* Dynamically configure failover to a backup upstream or a redirect by response status code with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
-* Support the CONNECT HTTP method for forward proxy.
+* Dynamically configure HTTP routing to add or append custom headers or add query parameters to HTTP requests sent to upstreams with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
+* Dynamically configure HTTP routing to add custom headers to HTTP responses sent to clients with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
+* Dynamically configure failover to a backup upstream or redirects based on response status codes with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
+* Support the CONNECT HTTP method for forward proxying.
 * Support asynchronous OpenSSL, using hardware such as QAT for HTTPS acceleration.
 * NTLS/TLCP (dual-certificate TLS, GM/T 0024) support with the Chinese SM2/SM3/SM4 algorithms via [Tongsuo](https://github.com/Tongsuo-Project/Tongsuo).
 * Zstandard (zstd) response compression, and serving pre-compressed static files.
 * Enhanced operations monitoring, such as asynchronous log & rollback, DNS caching, memory usage, etc.
 * Fine-grained timing statistics variables for the request and for each stage of the upstream interaction.
-* Support server_name in Stream module.
+* Support `server_name` in the stream module.
 * More load balancing methods, e.g., consistent hashing, session persistence, and a weighted round-robin with O(1) time and O(n) memory.
 * Input body filter support. It's quite handy to write Web Application Firewalls using this mechanism.
 * Dynamic scripting language (Lua) support, which is very efficient and makes it easy to extend core functionalities.
@@ -46,15 +46,15 @@ Tengine has been an open source project since December 2011. It is being activel
 * Includes a mechanism to support standalone processes.
 * Protects the server in case system load or memory use goes too high.
 * Multiple CSS or JavaScript requests can be combined into one request to reduce download time.
-* Removes unnecessary white spaces and comments to reduce the size of a page.
+* Removes unnecessary whitespace and comments to reduce page size.
 * Active health checks of upstream servers can be performed, for both HTTP and stream (L4) upstreams.
 * The number of worker processes and CPU affinities can be set automatically.
 * The limit_req module is enhanced with whitelist support and more conditions are allowed in a single location.
 * Enhanced diagnostic information makes it easier to troubleshoot errors.
 * More user-friendly command lines, e.g., showing all compiled-in modules and supported directives.
 * Expiration times can be specified for certain MIME types.
-* Receives HTTP traffic on the TLS listener with option.
-* Debugging HTTP connection usage.
+* Optionally accepts HTTP traffic on TLS listeners.
+* Supports debugging of HTTP connection usage.
 * Appends content to the response body.
 * ...
 
@@ -84,19 +84,22 @@ dnf install https://github.com/alibaba/tengine/releases/download/3.2.0/tengine-3
 These packages install alongside a distribution nginx without conflicting. See [packages/build/README.md](packages/build/README.md) for the exact feature set, how to build them yourself, and how the container images are produced.
 
 ### From source
-Tengine can be downloaded at [https://tengine.taobao.org/download/tengine.tar.gz](https://tengine.taobao.org/download/tengine.tar.gz). You can also checkout the latest source code from GitHub at [https://github.com/alibaba/tengine](https://github.com/alibaba/tengine)
+Download the [source archive](https://tengine.taobao.org/download/tengine.tar.gz) or check out the latest source code from [GitHub](https://github.com/alibaba/tengine).
 
-基础源码安装使用以下三步。裸 `./configure` 默认启用 HTTP SSL，并检测系统 OpenSSL；
-它不会自动编译 Tongsuo，也不会加载 `ngx_http_xquic_module`、启用 HTTP/3 或 Lua。
-因此这条默认路径没有本次 Tengine/xquic 跨 TLS 库的锁 ABI 问题，但需要系统提供
-编译器及 OpenSSL、PCRE、zlib 的开发依赖。
+For a basic source installation, use the three commands below. By default,
+`./configure` enables HTTP SSL and detects the system OpenSSL library; it does
+not automatically build Tongsuo, include `ngx_http_xquic_module`, or enable
+HTTP/3 or Lua. This default build therefore does not encounter the Tengine/xquic
+cross-library lock ABI mismatch described below. It requires a compiler and the
+OpenSSL, PCRE and zlib development dependencies.
+
 ```bash
 ./configure
 make
 sudo make install
 ```
 
-By default, it will be installed to _/usr/local/tengine_. Everything is named after Tengine, which matches the layout used by the `.rpm`/`.deb`/`.apk` packages and the container images:
+By default, Tengine is installed under `/usr/local/tengine`. The executable, configuration and log files use Tengine-specific names, as do the `.rpm`/`.deb`/`.apk` packages and container images:
 
 | | Default path |
 |---|---|
@@ -107,8 +110,8 @@ By default, it will be installed to _/usr/local/tengine_. Everything is named af
 | access log | `/usr/local/tengine/logs/access.log` |
 | dynamic modules | `/usr/local/tengine/modules` |
 
-You can use the __'--prefix'__ option to specify the root directory, or `--sbin-path`, `--conf-path`, `--pid-path`, `--error-log-path` and `--http-log-path` to place the individual files.
-If you want to know all the _'configure'_ options, you should run __'./configure --help'__ for help.
+Use `--prefix` to specify the installation directory, or `--sbin-path`, `--conf-path`, `--pid-path`, `--error-log-path` and `--http-log-path` to set individual file paths.
+Run `./configure --help` for the full list of configuration options.
 
 > **Upgrading from 3.1.0 or earlier.** Those releases installed to
 > _/usr/local/nginx_ as `sbin/nginx` driven by `conf/nginx.conf`. Because
@@ -131,8 +134,10 @@ If you want to know all the _'configure'_ options, you should run __'./configure
 
 #### Full-feature source build
 
-要在 Linux 上编译发布包与镜像的完整功能集，需要 CMake、C++ 编译器、Perl、curl 和
-上述开发依赖。推荐使用同一套打包辅助脚本，并为每次构建创建独立的依赖与对象目录：
+To build the same feature set as the release packages and container images on
+Linux, you also need CMake, a C++ compiler, Perl and curl, in addition to the
+development dependencies listed above. Use the shared packaging helper scripts
+and create separate dependency and object directories for each build:
 
 ```bash
 packages/build/fetch-deps.sh --outdir dist/deps
@@ -150,26 +155,34 @@ LD_LIBRARY_PATH="$TENGINE_XQUIC_LIB:$LUAJIT_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_P
     "$build_dir/objs/nginx" -V
 ```
 
-这段示例只编译与检查二进制，采用系统包的 FHS 路径，不是前面的默认 prefix 安装。
-完整安装还需部署 `staging` 中的私有库与 Lua 运行时、创建 `tengine` 账号及配置运行目录；
-建议使用 [packages/build/README.md](packages/build/README.md) 的 `build.sh auto` 构建
-原生包，再用发行版包管理器安装。
+This example only builds and checks the binary. It uses the system packages'
+FHS paths rather than the default prefix layout shown above. A complete
+installation also requires deploying the private libraries and Lua runtime from
+`staging`, creating the `tengine` account and setting up runtime directories.
+For installation, use `build.sh auto` as described in the
+[packaging guide](packages/build/README.md) to build a native package, then
+install it with your distribution's package manager.
 
-辅助脚本会以 `enable-ntls no-shared no-threads no-tests -fPIC` 构建供 xquic 静态嵌入的
-Tongsuo，与 Tengine 自身 TLS 的 `no-threads` 锁 ABI 保持一致。自行编译 xquic 时也必须
-保持 TLS 版本及配置一致，不能混用系统 OpenSSL 或旧的 `libxquic.so`。修复前使用这套
-完整功能辅助脚本构建的产物存在同样风险；脚本现在会拒绝旧缓存，不要手工补安全标记。
-升级必须重新构建并替换二进制与私有库，完整重启服务，不能仅 reload。详见打包说明的
-[TLS Build Safety](packages/build/README.md#tls-build-safety)。
+The helper scripts build Tongsuo with
+`enable-ntls no-shared no-threads no-tests -fPIC` for static inclusion in xquic,
+matching the `no-threads` lock ABI of Tengine's own TLS library. If you build
+xquic yourself, use the same TLS version and configuration; do not mix in system
+OpenSSL or an old `libxquic.so`. Artifacts built with these full-feature helper
+scripts before the fix carry the same risk. The scripts now reject old caches;
+do not manually add safety markers to bypass this check. Upgrading requires
+rebuilding and replacing the binary and private libraries, followed by a full
+service restart; a reload is not sufficient. See
+[TLS Build Safety](packages/build/README.md#tls-build-safety) in the packaging
+guide for details.
 
 ## Documentation
-The homepage of Tengine is at [https://tengine.taobao.org/](https://tengine.taobao.org/)
-You can access [https://tengine.taobao.org/documentation.html](https://tengine.taobao.org/documentation.html) for more information.
+Visit the [Tengine homepage](https://tengine.taobao.org/) and the
+[documentation](https://tengine.taobao.org/documentation.html) for more information.
 
 ## Contact
 [https://github.com/alibaba/tengine/issues](https://github.com/alibaba/tengine/issues)
 
-Dingtalk user group: 23394285
+DingTalk user group: 23394285
 
 ## License
 
