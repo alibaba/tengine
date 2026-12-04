@@ -1,5 +1,7 @@
 # ngx_http_xquic_module
 
+[English](README.en.md) | 简体中文
+
 Tengine ngx_http_xquic_module 主要用于在服务端启用 QUIC/HTTP3 监听服务。
 
 * [编译](#编译)
@@ -23,7 +25,7 @@ Tengine 与 XQUIC 的兼容性主要取决于 CID 和默认连接设置等关键
 下表中的 API 兼容范围表示相同的函数签名世代；推荐版本是经过 Tengine 构建和
 HTTP/3 集成测试验证的组合。未列出的组合不承诺兼容。
 
-| Tengine 版本 | 关键 XQUIC API 兼容范围 | 推荐并验证的 XQUIC 版本 | 说明 |
+| Tengine 版本 | 关&#8288;键&nbsp;XQUIC&nbsp;API&nbsp;兼&#8288;容&#8288;范&#8288;围 | 推&#8288;荐&#8288;并&#8288;验&#8288;证&#8288;的&nbsp;XQUIC&nbsp;版&#8288;本 | 说明 |
 | --- | --- | --- | --- |
 | 3.1.0 | v1.8.0 之前 | v1.6.0 | 使用不带 `xqc_engine_t` 参数的旧式 CID 和连接设置 API；不兼容 v1.8.0 及后续版本。 |
 | 3.2.0 及 master | v1.8.0 至 v1.9.8 | v1.9.8 | 使用 engine-scoped CID 和连接设置 API；v1.9.8 是当前打包和 CI 基线。 |

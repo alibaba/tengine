@@ -283,11 +283,105 @@ class TLSReleaseCoverageTest(unittest.TestCase):
         doc = self.read("README.markdown").split("#### Full-feature source build\n", 1)[1]
         source = re.search(r"```bash\n(.*?)```", doc, re.S).group(1)
         self.assertIn('build_dir=$(mktemp -d', source)
-        self.assertIn('--builddir="$build_dir/objs"', source)
+        self.assertIn('objs_dir=$(mktemp -d "$PWD/objs-full.XXXXXX")', source)
+        self.assertIn('--builddir="$objs_dir"', source)
+        self.assertIn('"$objs_dir/nginx" -V', source)
         self.assertIn('LD_LIBRARY_PATH=', source)
+        self.assertIn('export TENGINE_WITH_PERL=yes', source)
+        self.assertIn('perl -MTime::Piece -MIPC::Cmd -MExtUtils::Embed -e 1', source)
+        self.assertIn('--print-openssl-opt) ${TENGINE_DEP_CFLAGS:-}', source)
         result = subprocess.run(["sh", "-n"], input=source, capture_output=True,
                                 text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_full_source_object_layout_matches_perl_xs_relative_paths(self):
+        doc = self.read("README.markdown").split("#### Full-feature source build\n", 1)[1]
+        source = re.search(r"```bash\n(.*?)```", doc, re.S).group(1)
+        assignments = "\n".join(line for line in source.splitlines()
+                                if re.match(r"(?:build_dir|objs_dir)=", line))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "dist").mkdir()
+            result = subprocess.run(["sh", "-ec", assignments +
+                                     '\nprintf "%s\\n%s\\n" "$build_dir" "$objs_dir"'],
+                                    cwd=root, check=True, capture_output=True,
+                                    text=True, timeout=10)
+            dependencies, objects = map(Path, result.stdout.splitlines())
+            self.assertEqual(dependencies.parent, root / "dist")
+            self.assertEqual(objects.parent, root)
+            perl_dir = objects / "src/http/modules/perl"
+            self.assertEqual((perl_dir / "../../../../../src/core/nginx.h").resolve(),
+                             root / "src/core/nginx.h")
+        for path in ("packages/build/README.md", "packages/build/README.en.md"):
+            self.assertIn("`objs-full.*`", self.read(path))
+
+    def test_root_readme_translation_preserves_commands_and_links(self):
+        english = self.read("README.markdown")
+        chinese = self.read("README.cn.markdown")
+
+        def shell_blocks(doc):
+            doc = re.sub(r"(?m)^> ?", "", doc)
+            return re.findall(r"```bash\n(.*?)```", doc, re.S)
+
+        blocks = shell_blocks(english)
+        self.assertEqual(len(blocks), 6)
+        self.assertEqual(shell_blocks(chinese), blocks)
+        for block in blocks:
+            result = subprocess.run(["sh", "-n"], input=block, capture_output=True,
+                                    text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(re.findall(r"(?m)^(#{2,4}) ", chinese),
+                         re.findall(r"(?m)^(#{2,4}) ", english))
+        self.assertEqual(len(re.findall(r"(?m)^\* ", chinese)),
+                         len(re.findall(r"(?m)^\* ", english)))
+        baseline = re.search(r"(?m)^\* All features of (nginx-[\d.]+) are inherited, "
+                             r"i\.e\., it is 100% compatible with nginx\.$", english)
+        self.assertIsNotNone(baseline)
+        self.assertIn(baseline.group(1), chinese)
+        self.assertIn("[English](README.markdown)", chinese)
+        self.assertIn("(README.cn.markdown)", english)
+        for asset in re.findall(r'(?:href|src)="([^"]+)"', english):
+            self.assertIn(asset, chinese)
+        for target in re.findall(r"\]\(([^)\s]+)\)", chinese):
+            if "://" not in target:
+                self.assertTrue((ROOT / target.split("#", 1)[0]).is_file(), target)
+
+    def test_english_guides_preserve_build_commands_and_parse(self):
+        module = "modules/ngx_http_xquic_module/README"
+        chinese = re.search(r"```shell\n(.*?)```", self.read(f"{module}.md"), re.S).group(1)
+        english = re.search(r"```shell\n(.*?)```", self.read(f"{module}.en.md"), re.S).group(1)
+
+        def commands(snippet):
+            return [line.strip() for line in snippet.splitlines()
+                    if line.strip() and not line.lstrip().startswith("#")]
+
+        self.assertEqual(commands(chinese), commands(english))
+        for path in (f"{module}.en.md", "packages/build/README.en.md"):
+            with self.subTest(path=path):
+                guide = self.read(path)
+                self.assertIn("[\u7b80\u4f53\u4e2d\u6587](README.md)", guide)
+                for snippet in re.findall(r"```(?:sh|shell|bash)\n(.*?)```", guide, re.S):
+                    result = subprocess.run(["sh", "-n"], input=snippet,
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertNotRegex(snippet, r"[\u4e00-\u9fff]")
+        build_guide = self.read("packages/build/README.en.md")
+        for tag in re.findall(r'^dep_\w+="\S+ (\S+) \S+ \S+"$',
+                              self.read("packages/build/deps.env"), re.M):
+            self.assertIn(f"`{tag}`", build_guide)
+        self.assertIn("TENGINE_WITH_PERL=yes", build_guide)
+        self.assertIn("libperl-dev", build_guide)
+        self.assertIn("TENGINE_DEP_CFLAGS", build_guide)
+        self.assertIn("Time::Piece", build_guide)
+
+    def test_rpm_tls_build_declares_split_perl_time_piece(self):
+        spec = self.read("packages/build/rpm/tengine.spec")
+        tls_requirements = spec.split("%if %{with tongsuo}", 1)[1].split(
+            "# Only used when built --without tongsuo", 1)[0]
+        self.assertIn("BuildRequires:  perl(Time::Piece)", tls_requirements)
+        bootstrap = self.read("packages/build/build.sh")
+        self.assertIn('"perl(IPC::Cmd)" "perl(lib)" "perl(Time::Piece)"', bootstrap)
+        self.assertIn("perl-core perl-devel", bootstrap)
 
     def test_default_source_build_uses_system_ssl_without_xquic(self):
         result = subprocess.run(["sh", "-c", '. ./auto/options; '
