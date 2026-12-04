@@ -67,6 +67,8 @@ Tengine 3.2.0 [2026-12-04]
 * 修复： 修复ssl_certificate_compression在Tongsuo下的编译问题 (lianglli)
 * 修复： 仅在Linux上设置管道缓冲区大小 (drawing)
 * 修复： xquic会话票据密钥读取失败时输出警告，此前各worker会静默退化为各自随机生成的密钥，导致多worker下0-RTT始终失败 [XQUIC] (lianglli)
+* 修复： 修复两份Tongsuo拷贝锁ABI不一致导致HTTP/3握手时worker挂死的问题：链入libxquic.so的Tongsuo副本改为与Tengine自身TLS副本一致的no-threads构建，并拒绝修复前的旧构建缓存 (lianglli)
+* 修复： RPM包声明运行时依赖，修复openEuler与SLES上安装时无法自动拉取所需库的问题 (lianglli)
 
 
 Tengine 3.1.0 [2023-10-27]

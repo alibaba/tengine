@@ -238,6 +238,15 @@ Changes with Tengine 3.2.0                                         04 Dec 2026
        of silently letting each worker fall back to a random key, which makes
        0-RTT always fail with more than one worker [XQUIC] (lianglli)
 
+    *) Bugfix: fixed worker hangs during HTTP/3 handshakes caused by a lock
+       ABI mismatch between the two Tongsuo copies: the copy linked into
+       libxquic.so is now built no-threads like Tengine's own TLS copy, and
+       stale pre-fix build caches are rejected (lianglli)
+
+    *) Bugfix: the RPM package now declares its runtime dependencies, so
+       installation on openEuler and SLES pulls in the required libraries
+       (lianglli)
+
 
 Changes with Tengine 3.1.0                                         27 Oct 2023
 
