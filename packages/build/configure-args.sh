@@ -35,10 +35,10 @@
 #   TENGINE_WITH_MAIL       yes|no  mail proxy modules    [yes]
 #   TENGINE_WITH_PCRE_JIT   yes|no  PCRE JIT compilation  [yes]
 #   TENGINE_WITH_PERL       yes|no  ngx_http_perl_module  [no]  needs libperl-dev
-#                           Always dynamic. Off by default because the distro
-#                           packages have no %files entry for the module or for
-#                           nginx.pm, and rpmbuild fails on unpackaged files.
-#                           The container images turn it on -- see Dockerfile.
+#                           Always dynamic. Source callers opt in; release
+#                           recipes and image builders explicitly enable it.
+#                           Packages put it in a separate subpackage; only Perl
+#                           image variants include the module payload.
 #
 #   TENGINE_TONGSUO_SRC     Tongsuo source tree for --with-openssl
 #   TENGINE_XQUIC_INC       xquic headers

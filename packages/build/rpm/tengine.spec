@@ -121,13 +121,14 @@ BuildRequires:  gcc-c++
 %endif
 %if %{with tongsuo}
 # Tongsuo's Configure is Perl; Text::Template comes from the tarball's own
-# external/perl fallback. SUSE and el7 ship one monolithic perl, everything
-# newer splits it up -- and on el8 the perl-FindBin package name is hidden
-# behind a module stream, so depend on the perl(...) virtual provides and let
-# rpm map each module to whichever package carries it.
+# external/perl fallback. SUSE ships a monolithic perl; the RHEL family splits
+# core modules, including Time::Piece used by the OpenSSL 3.5 Makefile template.
+# On el8 the perl-FindBin package name is hidden behind a module stream, so use
+# perl(...) virtual provides to resolve modules to the right package.
 %if 0%{?suse_version}
 BuildRequires:  perl
 %else
+BuildRequires:  perl(Time::Piece)
 %if 0%{?rhel} == 7
 BuildRequires:  perl
 BuildRequires:  perl(IPC::Cmd)

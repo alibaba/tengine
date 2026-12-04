@@ -544,7 +544,7 @@ if command -v dnf >/dev/null 2>&1; then
     # $_dnfopt is an option list and is meant to word-split; empty adds nothing.
     retry_install dnf -y $_dnfopt install \
         rpm-build gcc gcc-c++ make cmake tar findutils diffutils $_curl \
-        perl "perl(FindBin)" "perl(IPC::Cmd)" "perl(lib)" \
+        perl "perl(FindBin)" "perl(IPC::Cmd)" "perl(lib)" "perl(Time::Piece)" \
         perl-devel "perl(ExtUtils::Embed)" \
         openssl-devel zlib-devel systemd "$_pcre"
 else

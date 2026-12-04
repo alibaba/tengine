@@ -6,6 +6,8 @@
 
 <div align="center">
 
+English | [简体中文](README.cn.markdown)
+
 [![GitHub license](https://img.shields.io/github/license/alibaba/tengine.svg)](https://github.com/alibaba/tengine/blob/main/LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/alibaba/tengine.svg)](https://github.com/alibaba/tengine/stargazers)
 [![Contributions welcome](https://img.shields.io/badge/contributions-welcome-orange.svg)](https://github.com/alibaba/tengine/issues/new/choose)
@@ -81,7 +83,7 @@ Every release ships `.rpm`, `.deb` and `.apk` packages for the mainstream distri
 dnf install https://github.com/alibaba/tengine/releases/download/3.2.0/tengine-3.2.0-<ts>.el9.x86_64.rpm
 ```
 
-These packages install alongside a distribution nginx without conflicting. See [packages/build/README.md](packages/build/README.md) for the exact feature set, how to build them yourself, and how the container images are produced.
+These packages install alongside a distribution nginx without conflicting. See the [packaging guide](packages/build/README.en.md) ([中文](packages/build/README.md)) for the exact feature set, how to build them yourself, and how the container images are produced.
 
 ### From source
 Download the [source archive](https://tengine.taobao.org/download/tengine.tar.gz) or check out the latest source code from [GitHub](https://github.com/alibaba/tengine).
@@ -89,9 +91,16 @@ Download the [source archive](https://tengine.taobao.org/download/tengine.tar.gz
 For a basic source installation, use the three commands below. By default,
 `./configure` enables HTTP SSL and detects the system OpenSSL library; it does
 not automatically build Tongsuo, include `ngx_http_xquic_module`, or enable
-HTTP/3 or Lua. This default build therefore does not encounter the Tengine/xquic
-cross-library lock ABI mismatch described below. It requires a compiler and the
-OpenSSL, PCRE and zlib development dependencies.
+HTTP/3 or Lua. It requires a compiler and the OpenSSL, PCRE (PCRE2 or PCRE1)
+and zlib development dependencies. For example,
+on Debian/Ubuntu, install them with:
+
+```bash
+sudo apt-get update
+sudo apt-get install build-essential libssl-dev libpcre2-dev zlib1g-dev
+```
+
+Run the following commands from the source root:
 
 ```bash
 ./configure
@@ -134,46 +143,71 @@ Run `./configure --help` for the full list of configuration options.
 
 #### Full-feature source build
 
-To build the same feature set as the release packages and container images on
-Linux, you also need CMake, a C++ compiler, Perl and curl, in addition to the
-development dependencies listed above. Use the shared packaging helper scripts
-and create separate dependency and object directories for each build:
+To build the default release module set on Linux, including Tongsuo/NTLS,
+xquic/HTTP-3, Lua and the Perl dynamic module, you also need CMake >= 3.5,
+a C++ compiler, Perl and its development library, and curl. On Debian/Ubuntu,
+in addition to the basic build dependencies above, run
+`sudo apt-get install cmake perl libperl-dev curl ca-certificates`.
+On RPM-based systems, Perl core modules may be split into separate packages:
+install providers of `perl(Time::Piece)`, `perl(IPC::Cmd)` and
+`perl(ExtUtils::Embed)`, as well as `perl-devel`. A Perl interpreter alone is not
+sufficient for Tongsuo 8.5.0 or the embedded Perl module.
+
+Use the shared packaging helper scripts from the source root, in a path without
+whitespace, and create separate dependency and object directories for each build:
 
 ```bash
+perl -MTime::Piece -MIPC::Cmd -MExtUtils::Embed -e 1
 packages/build/fetch-deps.sh --outdir dist/deps
 build_dir=$(mktemp -d "$PWD/dist/tengine-tls.XXXXXX")
+objs_dir=$(mktemp -d "$PWD/objs-full.XXXXXX")
 packages/build/build-deps.sh --workdir "$build_dir" \
     --libdir /usr/lib/tengine --env-relative-to "$PWD"
 . "$build_dir/deps-env.sh"
+export TENGINE_WITH_PERL=yes
 ./configure $(sh packages/build/configure-args.sh) \
-    --builddir="$build_dir/objs" \
+    --builddir="$objs_dir" \
     --with-cc-opt="-Wno-error" \
     --with-ld-opt="$(sh packages/build/configure-args.sh --print-ld-opt)" \
-    --with-openssl-opt="$(sh packages/build/configure-args.sh --print-openssl-opt)"
+    --with-openssl-opt="$(sh packages/build/configure-args.sh --print-openssl-opt) ${TENGINE_DEP_CFLAGS:-}"
 make
 LD_LIBRARY_PATH="$TENGINE_XQUIC_LIB:$LUAJIT_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-    "$build_dir/objs/nginx" -V
+    "$objs_dir/nginx" -V
 ```
+
+Keep `objs_dir` directly under the source root. The Perl XS build uses fixed
+relative paths and does not support an object directory nested under `dist`
+or outside the source tree.
+
+Perl is explicitly enabled here because `configure-args.sh` defaults it to `no`,
+while release recipes and image builders enable it. Default images omit the Perl
+module payload; Perl image variants and separate module packages supply it.
+zstd and GeoIP remain opt-in. On musl-based Linux (Alpine), set
+`export TENGINE_WITH_BACKTRACE=no` before `./configure`, as the package recipe does.
+
+`--with-cc-opt="-Wno-error"` only affects Tengine. With a newer compiler (for
+example GCC 15 or Clang 21), set `export TENGINE_DEP_CFLAGS="-std=gnu17 -Wno-error"`
+before running `build-deps.sh` to pass compatibility flags to Tongsuo and xquic.
+The example also forwards these flags through `--with-openssl-opt` to Tengine's
+second Tongsuo build; the helper does not forward them automatically.
 
 This example only builds and checks the binary. It uses the system packages'
 FHS paths rather than the default prefix layout shown above. A complete
 installation also requires deploying the private libraries and Lua runtime from
 `staging`, creating the `tengine` account and setting up runtime directories.
 For installation, use `build.sh auto` as described in the
-[packaging guide](packages/build/README.md) to build a native package, then
+[packaging guide](packages/build/README.en.md) to build a native package, then
 install it with your distribution's package manager.
 
-The helper scripts build Tongsuo with
-`enable-ntls no-shared no-threads no-tests -fPIC` for static inclusion in xquic,
-matching the `no-threads` lock ABI of Tengine's own TLS library. If you build
-xquic yourself, use the same TLS version and configuration; do not mix in system
-OpenSSL or an old `libxquic.so`. Artifacts built with these full-feature helper
-scripts before the fix carry the same risk. The scripts now reject old caches;
-do not manually add safety markers to bypass this check. Upgrading requires
-rebuilding and replacing the binary and private libraries, followed by a full
-service restart; a reload is not sufficient. See
-[TLS Build Safety](packages/build/README.md#tls-build-safety) in the packaging
-guide for details.
+Dependency versions are pinned in [deps.env](packages/build/deps.env). xquic
+uses Tongsuo's static libraries, and Tengine builds the same Tongsuo source tree
+for its own TLS library. Both TLS copies must use the same version and
+`no-threads` configuration. The helper scripts build the xquic copy with
+`enable-ntls no-shared no-threads no-tests -fPIC`; Tengine's TLS build also uses
+`no-threads`. Keep these settings when building the dependencies manually.
+`--with-threads` enables Tengine's thread pools and is independent of Tongsuo's
+thread configuration. See [TLS Build Safety](packages/build/README.en.md#tls-build-safety)
+in the packaging guide for details.
 
 ## Documentation
 Visit the [Tengine homepage](https://tengine.taobao.org/) and the

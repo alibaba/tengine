@@ -1,8 +1,11 @@
 # Tengine Packages and Container Images
 
-从当前源码树构建 Tengine 的原生系统包与容器镜像。所有平台、所有镜像共用一份
-configure 参数（[configure-args.sh](configure-args.sh)），因此不同发行版产出的
-包与镜像功能集、文件布局完全一致。
+[English](README.en.md) | 简体中文
+
+从当前源码树构建 Tengine 的原生系统包与容器镜像。所有平台、所有镜像共用
+configure 参数生成器（[configure-args.sh](configure-args.sh)），保持默认核心模块集和
+FHS 布局一致；平台差异（如 Alpine 关闭 backtrace、RPM 使用 `lib64`）见下文。
+Perl 动态模块由所有发布配方和镜像 builder 显式开启，但载荷只在独立子包或 Perl 镜像中分发。
 
 **默认即完备功能集**：Tongsuo（NTLS / 国密）、xquic（QUIC / HTTP-3）、
 LuaJIT + resty 运行时库全部内置，版本 pin 在 [deps.env](deps.env)。这三者
@@ -148,8 +151,9 @@ CentOS 7 的源改写保留原始 `/altarch/` 路径，构建与装包验收均�
 
 **`el7` + `x86_64` 不免检。** 完备功能集上一次实测可用 gcc 4.8.5 编出，当时 pin 的是
 Tongsuo 8.4.0（OpenSSL 3.0.3 基线），xquic 的 `-std=gnu11` 及其自带 `-Werror` 也没有
-问题；8.5.0 把基线抬到 OpenSSL 3.5.4，该组合尚未按新基线重跑。唯一的真实
-障碍是 CMake —— el7 只打包 2.8，而通常的替代 `cmake3` 只存在于同样已 EOL 的
+问题；8.5.0 把基线抬到 OpenSSL 3.5.4，当前完整源码流程已在 AliOS 7.2 / GCC 4.8.5
+通过构建与运行验证，但这不替代 CentOS 7 打包 job 的验收。CMake 仍需额外准备 ——
+el7 只打包 2.8，而通常的替代 `cmake3` 只存在于同样已 EOL 的
 EPEL 7（metalink 已失效，仅剩归档镜像）。因此 bootstrap 改为直接取 Kitware 的静态
 tarball（只需 glibc 2.17，el7 满足）；`build.sh` 会发现这个 CMake 不属于 rpm，
 自动为 spec 关掉对应的 `BuildRequires`（见 `external_cmake`）。
@@ -266,8 +270,8 @@ docker run --rm -p 8080:80 tengine
 
 两个 Dockerfile 都是多阶段：builder 跑 `fetch-deps.sh` + `build-deps.sh` 编出三大
 依赖再编 Tengine，runtime 只留安装树加必要运行时库（含 `libstdc++`，xquic 需要）。
-configure 参数同样出自 [configure-args.sh](configure-args.sh)，因此镜像与包功能集
-一致。日志软链到 `/dev/stdout` 与 `/dev/stderr`，`STOPSIGNAL SIGQUIT`（Tengine 的
+configure 参数同样出自 [configure-args.sh](configure-args.sh)，镜像与包的默认核心模块集
+一致，但仍有下文所列的平台差异与 Perl 载荷差异。日志软链到 `/dev/stdout` 与 `/dev/stderr`，`STOPSIGNAL SIGQUIT`（Tengine 的
 优雅退出信号），暴露 `80 443 443/udp`（HTTP/3 走 UDP）。
 
 #### perl 变体只多一层，不是第二次编译
@@ -420,6 +424,65 @@ packages/build/build.sh apk      # 需要 alpine-sdk
 （分别用于 xquic、xquic 链接、Tongsuo 的 Configure、拉取依赖源码）。首次构建会
 下载约 17 MB 依赖源码到 `dist/deps/`，之后按 sha256 复用，可离线重复构建。
 
+### Source Build on Linux
+
+根目录 [From source](../../README.markdown#from-source) 的基本构建使用系统 OpenSSL，
+不包含 Tongsuo/NTLS、xquic/HTTP-3 或 Lua。标准 Linux 上安装 C 编译器、make、
+OpenSSL、PCRE2（或 PCRE1）和 zlib 开发包后，在源码根目录执行 `./configure`、
+`make`、`sudo make install` 即可。`configure` 会生成根目录包装 Makefile，裸 `make`
+会转发到构建目录，无需手动指定 `-f objs/Makefile`。
+
+完整模块集按 [Full-feature source build](../../README.markdown#full-feature-source-build)
+执行，还需 CMake ≥ 3.5、C++ 编译器、Perl 及其开发库、curl 和 CA 证书。
+Debian/Ubuntu 的依赖安装示例：
+
+```sh
+sudo apt-get update
+sudo apt-get install build-essential libssl-dev libpcre2-dev zlib1g-dev \
+    cmake perl libperl-dev curl ca-certificates
+```
+
+该示例显式 `export TENGINE_WITH_PERL=yes`，以构建发布配方默认启用的 Perl 动态模块；
+仅安装 Perl 解释器不足以链接模块，还需要开发库（Debian/Ubuntu 为 `libperl-dev`）。
+辅助脚本自身默认关闭 Perl；zstd 和 GeoIP 默认关闭，与默认发布配方一致。
+RPM 系统还可能拆分 Perl 核心模块：Tongsuo 8.5.0 需要 `Time::Piece` 和 `IPC::Cmd`，
+嵌入式 Perl 模块需要 `ExtUtils::Embed`。请安装对应的 `perl(...)` 提供者及 `perl-devel`
+（EL7 也可安装完整的 `perl-core`），并在构建前检查：
+
+```sh
+perl -MTime::Piece -MIPC::Cmd -MExtUtils::Embed -e 1
+```
+
+Alpine/musl 上须在 `./configure` 前 `export TENGINE_WITH_BACKTRACE=no`。
+所有命令须从源码根目录执行，源码和依赖路径不要包含空白字符。
+示例将依赖放在 `dist/tengine-tls.*`，对象目录 `objs-full.*` 则直接放在源码根目录下。
+Perl XS 构建使用固定相对路径，对象目录不能嵌套在 `dist` 中或放到源码树外。
+
+示例只构建并检查未安装的二进制：运行时须设置 `LD_LIBRARY_PATH` 指向本次构建的
+xquic 和 LuaJIT 目录。`make install` 不会自动部署 `staging` 内私有库和 Lua 运行时，
+也不会创建 `tengine` 账号。完整安装建议用 `build.sh auto` 构建原生包，再用包管理器安装。
+
+`--with-cc-opt="-Wno-error"` 只作用于 Tengine，不会传给两次 Tongsuo 构建。
+新编译器需要兼容选项时，在构建依赖前设置
+`export TENGINE_DEP_CFLAGS="-std=gnu17 -Wno-error"`；它作用于依赖脚本中的
+Tongsuo 和 xquic。根目录示例还将 `${TENGINE_DEP_CFLAGS:-}` 追加到
+`--with-openssl-opt`，显式覆盖 Tengine 二次构建 Tongsuo 的编译选项。
+仅设置环境变量不会自动影响二次构建；使用打包配方时同样须确认该选项被传递。
+
+#### Linux Validation
+
+两种根目录源码流程已在 AliOS 7.2 x86_64、GCC 4.8.5、CMake 3.27.9 上验证：
+基本构建使用系统 OpenSSL 1.0.2k；完整构建使用 pin 的 Tongsuo 8.5.0、xquic v1.9.8
+和 LuaJIT，并启用 Perl 动态模块。两者均通过编译、`DESTDIR` 暂存安装、`-V`、
+配置检查和 HTTP/HTTPS 请求。完整构建还通过依赖版本校验、Lua/resty.core/cjson 与
+Perl 请求，以及 64 次 HTTP/3 + 64 次 HTTPS 全新连接（RSA/EC、SNI、四 worker）。
+
+验证使用普通账号，额外 Perl 模块解包到独立目录；未执行需要 root 的系统安装。
+运行测试使用 localhost 高位端口和自定义配置；完整构建的运行测试在 user/mount
+namespace 内使用独立 `/dev/shm`，不占用宿主的 xquic reload socket。
+依赖归档预先提供并通过 sha256 校验，因此未覆盖首次联网下载，也不代表全部发行版、
+新编译器或原生包矩阵已完成验收。
+
 ### 常用选项
 
 ```sh
@@ -450,6 +513,9 @@ upstream_session_sticky、upstream_vnswrr、user_agent、multi_upstream、slab_s
 | QUIC / HTTP-3 | `ngx_http_xquic_module` | xquic + Tongsuo |
 | Lua 脚本 | `ngx_http_lua_module` | LuaJIT + resty 运行时库 |
 
+Perl 动态模块也默认由发布配方编译，但主包和默认镜像不携带其载荷；见上文 Perl 子包与镜像变体。
+zstd、GeoIP 为可选模块，不属于默认发布模块集。
+
 ### 依赖版本
 
 全部 pin 在 [deps.env](deps.env)，升级只改这一处；改完跑
@@ -473,32 +539,25 @@ xquic（用 Tongsuo 的静态库）→ `make clean` 后把 Tongsuo 源码树交�
 
 ### TLS Build Safety
 
-所有 RPM（含本机 Fedora、Alibaba Cloud Linux 与 RHEL/SUSE 派生系统）、deb、apk
-及两个 Dockerfile 的默认/Perl 变体均调用同一个 `build-deps.sh`。修复前缺少
-`no-threads` 的配方会让 `libxquic.so` 内嵌线程版 Tongsuo，而 Tengine 的
-`auto/lib/openssl/make` 以 `no-threads` 二次构建 TLS 库。证书回调跨库传递
-`EVP_PKEY`、`X509` 等对象，线程锁 ABI 不一致可能使 HTTP/3 握手卡死，并阻塞同一
-worker 的 HTTPS；风险不限于 Debian，也不能靠 `tengine -V` 或 `tengine -t` 排除。
-
-当前配方统一使用上表的选项。`--with-threads` 是 Tengine 的线程池开关，不等于
-Tongsuo 的线程配置，不需要关闭。手动构建 xquic 时也必须使用同版本、相同配置的
-TLS 静态库；不能把系统 OpenSSL 或旧 `libxquic.so` 混入这套静态 Tongsuo 构建。
-
-从修复前构建升级时，使用全新 `--workdir` 与 `--staging`。脚本会拒绝没有
-`.tengine-no-threads` 标记的旧 TLS/xquic 缓存；不要手工补标记。依赖源码 tarball
-经 sha256 校验后可以复用，已编译的库和旧镜像不能靠文档修改自动修复。必须重新构建、
-替换二进制与 `libxquic.so`，并完整重启所有 master/worker；仅 reload 不足以替换旧进程
-映射的库。Dockerfile 的 `COPY . .` 会让脚本改动使 builder 缓存失效；排查旧镜像时
-可用 `docker build --no-cache` 强制重建。
-
-构建回归测试在日常源码 CI 中执行：
+包与镜像共用 [build-deps.sh](build-deps.sh) 构建依赖。标准源码构建使用
+[Full-feature source build](../../README.markdown#full-feature-source-build)
+中的辅助脚本流程，Tongsuo 的编译选项为：
 
 ```sh
-python3 packages/build/tests/test_tls_build.py
+./config enable-ntls no-shared no-threads no-tests -fPIC
+make -j4 build_libs
 ```
 
-完整装包与镜像验收只在对应的 tag 或手动 workflow 运行时执行；接入测试不代表已有
-Release 附件或注册表标签已经被重新发布。
+手动构建时，在 Tongsuo 源码目录中执行以上命令，用生成的 `libssl.a` 与
+`libcrypto.a` 编译 xquic；完成后执行 `make clean`，再将同一 Tongsuo 源码树通过
+`--with-openssl` 交给 Tengine 二次构建，并使用
+`--with-openssl-opt="--api=1.1.1 enable-ntls no-tests"`。Tengine 与 xquic 必须使用
+同版本、相同线程配置的 TLS 库。
+
+供 xquic 使用的 Tongsuo **不能省略 `no-threads`**：Tengine 的
+`auto/lib/openssl/make` 使用 `no-threads` 构建自身 TLS 库，线程锁 ABI 不一致可能
+导致 **HTTP/3 握手卡死，并阻塞同一 worker 的 HTTPS**。
+`--with-threads` 是 Tengine 的线程池开关，与 Tongsuo 的线程配置无关，无需关闭。
 
 ### 包内布局
 
