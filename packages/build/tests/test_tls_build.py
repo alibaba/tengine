@@ -164,6 +164,11 @@ class TLSReleaseCoverageTest(unittest.TestCase):
     def read(self, path):
         return (ROOT / path).read_text()
 
+    def full_source_example(self):
+        doc = self.read("packages/build/README.en.md").split("#### Release Module Set\n", 1)[1]
+        return next(block for block in re.findall(r"```sh\n(.*?)```", doc, re.S)
+                    if "build-deps.sh" in block)
+
     def job(self, workflow, name):
         return re.search(rf"^  {name}:\n(.*?)(?=^  [\w-]+:|\Z)",
                          workflow, re.M | re.S).group(1)
@@ -280,8 +285,7 @@ class TLSReleaseCoverageTest(unittest.TestCase):
             result = subprocess.run(["sh", "-n"], input=shell, capture_output=True,
                                     text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
-        doc = self.read("README.markdown").split("#### Full-feature source build\n", 1)[1]
-        source = re.search(r"```bash\n(.*?)```", doc, re.S).group(1)
+        source = self.full_source_example()
         self.assertIn('build_dir=$(mktemp -d', source)
         self.assertIn('objs_dir=$(mktemp -d "$PWD/objs-full.XXXXXX")', source)
         self.assertIn('--builddir="$objs_dir"', source)
@@ -295,8 +299,7 @@ class TLSReleaseCoverageTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_full_source_object_layout_matches_perl_xs_relative_paths(self):
-        doc = self.read("README.markdown").split("#### Full-feature source build\n", 1)[1]
-        source = re.search(r"```bash\n(.*?)```", doc, re.S).group(1)
+        source = self.full_source_example()
         assignments = "\n".join(line for line in source.splitlines()
                                 if re.match(r"(?:build_dir|objs_dir)=", line))
         with tempfile.TemporaryDirectory() as directory:
@@ -324,7 +327,7 @@ class TLSReleaseCoverageTest(unittest.TestCase):
             return re.findall(r"```bash\n(.*?)```", doc, re.S)
 
         blocks = shell_blocks(english)
-        self.assertEqual(len(blocks), 6)
+        self.assertEqual(len(blocks), 3)
         self.assertEqual(shell_blocks(chinese), blocks)
         for block in blocks:
             result = subprocess.run(["sh", "-n"], input=block, capture_output=True,

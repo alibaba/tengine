@@ -426,15 +426,46 @@ packages/build/build.sh apk      # 需要 alpine-sdk
 
 ### Source Build on Linux
 
-根目录 [From source](../../README.markdown#from-source) 的基本构建使用系统 OpenSSL，
-不包含 Tongsuo/NTLS、xquic/HTTP-3 或 Lua。标准 Linux 上安装 C 编译器、make、
-OpenSSL、PCRE2（或 PCRE1）和 zlib 开发包后，在源码根目录执行 `./configure`、
-`make`、`sudo make install` 即可。`configure` 会生成根目录包装 Makefile，裸 `make`
-会转发到构建目录，无需手动指定 `-f objs/Makefile`。
+#### Basic Source Build
 
-完整模块集按 [Full-feature source build](../../README.markdown#full-feature-source-build)
-执行，还需 CMake ≥ 3.5、C++ 编译器、Perl 及其开发库、curl 和 CA 证书。
-Debian/Ubuntu 的依赖安装示例：
+`./configure` 默认使用系统 OpenSSL 启用 HTTP SSL，不会构建 Tongsuo/NTLS、
+xquic/HTTP-3 或 Lua。在 Linux 上需要安装 C 编译器、make，以及 OpenSSL、
+PCRE2（或 PCRE1）和 zlib 的开发包。以 Debian/Ubuntu 为例：
+
+```sh
+sudo apt-get update
+sudo apt-get install build-essential libssl-dev libpcre2-dev zlib1g-dev
+```
+
+在源码根目录执行：
+
+```sh
+./configure
+make
+sudo make install
+```
+
+`configure` 会在源码根目录生成 Makefile，`make` 会转发到构建目录，无需手动指定
+`-f objs/Makefile`。
+
+| 项目 | 默认路径 |
+|---|---|
+| 二进制 | `/usr/local/tengine/sbin/tengine` |
+| 配置文件 | `/usr/local/tengine/conf/tengine.conf` |
+| PID 文件 | `/usr/local/tengine/logs/tengine.pid` |
+| 错误日志 | `/usr/local/tengine/logs/error.log` |
+| 访问日志 | `/usr/local/tengine/logs/access.log` |
+| 动态模块 | `/usr/local/tengine/modules` |
+
+使用 `--prefix` 修改安装目录，或用 `--sbin-path`、`--conf-path`、`--pid-path`、
+`--error-log-path`、`--http-log-path`、`--modules-path` 分别设置对应路径。
+完整选项见 `./configure --help`。从 3.1.0 或更早版本的源码安装升级时，参见
+[旧版源码安装路径](#legacy-source-installation-paths)。
+
+#### Release Module Set
+
+在 Linux 上构建默认发布模块集（含 Tongsuo/NTLS、xquic/HTTP-3、Lua 和 Perl 动态模块），
+还需要 CMake ≥ 3.5、C++ 编译器、Perl 及其开发库、curl 和 CA 证书。以 Debian/Ubuntu 为例：
 
 ```sh
 sudo apt-get update
@@ -447,31 +478,66 @@ sudo apt-get install build-essential libssl-dev libpcre2-dev zlib1g-dev \
 辅助脚本自身默认关闭 Perl；zstd 和 GeoIP 默认关闭，与默认发布配方一致。
 RPM 系统还可能拆分 Perl 核心模块：Tongsuo 8.5.0 需要 `Time::Piece` 和 `IPC::Cmd`，
 嵌入式 Perl 模块需要 `ExtUtils::Embed`。请安装对应的 `perl(...)` 提供者及 `perl-devel`
-（EL7 也可安装完整的 `perl-core`），并在构建前检查：
+（EL7 也可安装完整的 `perl-core`）。
+
+Alpine/musl 上须在 `./configure` 前 `export TENGINE_WITH_BACKTRACE=no`。
+如果 GCC 15、Clang 21 等较新的编译器需要兼容选项，请在运行示例前设置
+`export TENGINE_DEP_CFLAGS="-std=gnu17 -Wno-error"`。依赖脚本会把这些选项传给
+Tongsuo 和 xquic，示例再通过 `--with-openssl-opt` 将它们传给 Tengine 的第二次
+Tongsuo 构建。仅设置环境变量不会影响第二次构建；`--with-cc-opt="-Wno-error"` 只作用于 Tengine。
+
+在源码根目录执行以下命令，确保路径不含空白字符。`objs-full.*` 目录必须直接位于
+源码根目录下：Perl XS 构建使用固定相对路径，不能把对象目录放在 `dist` 下或源码树外。
 
 ```sh
 perl -MTime::Piece -MIPC::Cmd -MExtUtils::Embed -e 1
+packages/build/fetch-deps.sh --outdir dist/deps
+build_dir=$(mktemp -d "$PWD/dist/tengine-tls.XXXXXX")
+objs_dir=$(mktemp -d "$PWD/objs-full.XXXXXX")
+packages/build/build-deps.sh --workdir "$build_dir" \
+    --libdir /usr/lib/tengine --env-relative-to "$PWD"
+. "$build_dir/deps-env.sh"
+export TENGINE_WITH_PERL=yes
+./configure $(sh packages/build/configure-args.sh) \
+    --builddir="$objs_dir" \
+    --with-cc-opt="-Wno-error" \
+    --with-ld-opt="$(sh packages/build/configure-args.sh --print-ld-opt)" \
+    --with-openssl-opt="$(sh packages/build/configure-args.sh --print-openssl-opt) ${TENGINE_DEP_CFLAGS:-}"
+make
+LD_LIBRARY_PATH="$TENGINE_XQUIC_LIB:$LUAJIT_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    "$objs_dir/nginx" -V
 ```
 
-Alpine/musl 上须在 `./configure` 前 `export TENGINE_WITH_BACKTRACE=no`。
-所有命令须从源码根目录执行，源码和依赖路径不要包含空白字符。
-示例将依赖放在 `dist/tengine-tls.*`，对象目录 `objs-full.*` 则直接放在源码根目录下。
-Perl XS 构建使用固定相对路径，对象目录不能嵌套在 `dist` 中或放到源码树外。
+示例按软件包路径布局构建并检查未安装的二进制，不使用源码构建的默认安装前缀。
+`make install` 不会部署 `staging` 中的私有库和 Lua 运行时，也不会创建 `tengine` 账号或
+准备运行时目录。完整安装建议使用 `packages/build/build.sh auto` [构建原生包](#本机构建)，
+再用包管理器安装。手动构建 Tongsuo 与 xquic 前请阅读 [TLS Build Safety](#tls-build-safety)。
 
-示例只构建并检查未安装的二进制：运行时须设置 `LD_LIBRARY_PATH` 指向本次构建的
-xquic 和 LuaJIT 目录。`make install` 不会自动部署 `staging` 内私有库和 Lua 运行时，
-也不会创建 `tengine` 账号。完整安装建议用 `build.sh auto` 构建原生包，再用包管理器安装。
+#### Legacy Source Installation Paths
 
-`--with-cc-opt="-Wno-error"` 只作用于 Tengine，不会传给两次 Tongsuo 构建。
-新编译器需要兼容选项时，在构建依赖前设置
-`export TENGINE_DEP_CFLAGS="-std=gnu17 -Wno-error"`；它作用于依赖脚本中的
-Tongsuo 和 xquic。根目录示例还将 `${TENGINE_DEP_CFLAGS:-}` 追加到
-`--with-openssl-opt`，显式覆盖 Tengine 二次构建 Tongsuo 的编译选项。
-仅设置环境变量不会自动影响二次构建；使用打包配方时同样须确认该选项被传递。
+Tengine 3.2.0 将源码安装的默认前缀从 `/usr/local/nginx` 改为 `/usr/local/tengine`，
+并重命名了二进制、配置文件和 PID 文件。`make install` 不会覆盖旧布局中的源码安装；
+旧二进制可能仍在处理流量。
+
+如果二进制、配置文件或 PID 文件的路径有任一项沿用默认值，`configure` 会检查非空
+`--prefix` 指定的前缀；省略 `--prefix` 时则检查 `/usr/local/nginx`。如果该前缀下的
+`sbin/nginx` 可执行，或 `conf/nginx.conf` 是普通文件，就会发出警告。
+
+切换前，确认正在使用的二进制和配置文件，并更新仍指向旧路径的 systemd unit、初始化脚本
+或日志轮转配置。确认切换成功后，再停用旧安装。
+
+如需保留旧布局，请显式传入旧路径：
+
+```sh
+./configure --prefix=/usr/local/nginx \
+    --sbin-path=/usr/local/nginx/sbin/nginx \
+    --conf-path=/usr/local/nginx/conf/nginx.conf \
+    --pid-path=/usr/local/nginx/logs/nginx.pid
+```
 
 #### Linux Validation
 
-两种根目录源码流程已在 AliOS 7.2 x86_64、GCC 4.8.5、CMake 3.27.9 上验证：
+两种源码构建流程已在 AliOS 7.2 x86_64、GCC 4.8.5、CMake 3.27.9 上验证：
 基本构建使用系统 OpenSSL 1.0.2k；完整构建使用 pin 的 Tongsuo 8.5.0、xquic v1.9.8
 和 LuaJIT，并启用 Perl 动态模块。两者均通过编译、`DESTDIR` 暂存安装、`-V`、
 配置检查和 HTTP/HTTPS 请求。完整构建还通过依赖版本校验、Lua/resty.core/cjson 与
@@ -539,9 +605,8 @@ xquic（用 Tongsuo 的静态库）→ `make clean` 后把 Tongsuo 源码树交�
 
 ### TLS Build Safety
 
-包与镜像共用 [build-deps.sh](build-deps.sh) 构建依赖。标准源码构建使用
-[Full-feature source build](../../README.markdown#full-feature-source-build)
-中的辅助脚本流程，Tongsuo 的编译选项为：
+软件包、镜像以及[默认发布模块集的源码构建](#release-module-set)共用
+[build-deps.sh](build-deps.sh) 构建依赖。Tongsuo 的编译选项为：
 
 ```sh
 ./config enable-ntls no-shared no-threads no-tests -fPIC

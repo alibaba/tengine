@@ -1,6 +1,4 @@
-Tengine 3.2.0 [2026-12-04]
-日期说明：上述日期为3.2.0的tag日期，并非已确认的公开发布日期。
-历史标题保留版本记录日期，可能与官网公告日期及GitHub发布时间不同。
+Tengine 3.2.0 [2026-12-05]
 
 * 安全： 修复CVE-2026-132779，写链在没有发送进展时反复重投递写事件导致的CPU占用过高，如启用ssl_early_data或通过TLS连接upstream时 (lianglli)
 * 安全： 修复CVE-2026-49975，HTTP/2和HTTP/3的HPACK/QPACK头部解压炸弹；头字段数量限制及警告日志同时覆盖HTTP/1，HTTP/1不使用HPACK或QPACK (lianglli)
