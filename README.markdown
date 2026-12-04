@@ -19,7 +19,7 @@ English | [简体中文](README.cn.markdown)
 ## Introduction
 Tengine is a high-performance web server and reverse proxy originally developed by [Taobao](https://en.wikipedia.org/wiki/Taobao), the largest e-commerce website in Asia. It offers HTTP/3, Kubernetes Ingress support, zero-downtime dynamic configuration, active upstream health checks, and NTLS/TLCP (SM2/SM3/SM4), while remaining 100% compatible with [nginx](https://nginx.org). Tengine has proven to be very stable and efficient on some of the top 100 websites in the world, including [taobao.com](https://www.taobao.com) and [tmall.com](https://www.tmall.com).
 
-Tengine has been an open-source project since December 2011. It is being actively developed by the Tengine team, whose core members are from Taobao, Sogou and other Internet companies. Tengine is a community effort and everyone is encouraged to [get involved](https://github.com/alibaba/tengine).
+Tengine has been an open-source project since November 2011. It is being actively developed by the Tengine team, whose core members are from Taobao, Sogou and other Internet companies. Tengine is a community effort and everyone is encouraged to [get involved](https://github.com/alibaba/tengine).
 
 ## Features
 * All features of nginx-1.31.10 are inherited, i.e., it is 100% compatible with nginx.
@@ -41,7 +41,7 @@ Tengine has been an open-source project since December 2011. It is being activel
 * Enhanced operations monitoring, such as asynchronous log & rollback, DNS caching, memory usage, etc.
 * Fine-grained timing statistics variables for the request and for each stage of the upstream interaction.
 * Support `server_name` in the stream module.
-* More load balancing methods, e.g., consistent hashing, session persistence, and a weighted round-robin with O(1) time and O(n) memory.
+* More load balancing methods, including consistent hashing, `least_time`, upstream `sticky` session affinity, Tengine session persistence, and a weighted round-robin with O(1) time and O(n) memory.
 * Input body filter support. It's quite handy to write Web Application Firewalls using this mechanism.
 * Dynamic scripting language (Lua) support, which is very efficient and makes it easy to extend core functionalities.
 * Limits retries for upstream servers (proxy, memcached, fastcgi, scgi, uwsgi).
@@ -58,7 +58,17 @@ Tengine has been an open-source project since December 2011. It is being activel
 * Optionally accepts HTTP traffic on TLS listeners.
 * Supports debugging of HTTP connection usage.
 * Appends content to the response body.
+* HTTP/2 proxying to upstream servers when built with `--with-http_v2_module`.
+* HTTP 103 Early Hints, SSL certificate caching, and response trailer forwarding.
+* Predicate locations and conditional early request-body reads with `client_body_early_read`.
 * ...
+
+Feature availability depends on the build options. Tengine uses xquic for HTTP/3,
+not nginx's native QUIC implementation. The Control API, `ngx_http_json_module`
+and `ngx_http_tunnel_module` are opt-in; zstd and GeoIP are also opt-in in the
+packaging helper. The Control API uses `-L` because Tengine already uses `-l`
+to list directives. See [CHANGES.te](CHANGES.te) ([中文](CHANGES.cn)) for the
+3.2.0 features, security fixes and upgrade-related behavior changes.
 
 ## Installation
 
@@ -67,11 +77,16 @@ Tengine has been an open-source project since December 2011. It is being activel
 Multi-arch (amd64 + arm64) images with the full feature set -- Tongsuo (NTLS), xquic (QUIC/HTTP-3) and Lua -- are published on every release:
 
 ```bash
-docker pull ghcr.io/alibaba/tengine:latest         # Debian based
-docker pull ghcr.io/alibaba/tengine:latest-alpine  # Alpine based, smaller
+docker pull ghcr.io/alibaba/tengine:latest  # Debian based
+docker pull ghcr.io/alibaba/tengine:alpine  # Alpine based, smaller
 
 docker run --rm -p 8080:80 ghcr.io/alibaba/tengine:latest
 ```
+
+The rolling aliases `latest` and `alpine` are updated only when final images
+are published. Use `3.2.0` / `3.2.0-alpine` to pin a published final release,
+or the explicit RC tag for a release candidate. A draft verification build
+does not publish images or move rolling aliases.
 
 The server runs as `/usr/sbin/tengine` with `/etc/tengine/tengine.conf`; drop your own server blocks into `/etc/tengine/conf.d/`.
 
@@ -140,6 +155,23 @@ Run `./configure --help` for the full list of configuration options.
 >     --conf-path=/usr/local/nginx/conf/nginx.conf \
 >     --pid-path=/usr/local/nginx/logs/nginx.pid
 > ```
+
+#### Compatibility and upgrade notes
+
+The updated core defaults to TLSv1.2/TLSv1.3 with modern TLS libraries and
+`proxy_http_version 1.1`. The removed `ssl on` directive must be replaced with
+`listen ... ssl`; HTTP/2 server push is no longer supported. The
+`working_directory` path is resolved relative to the prefix and validated
+while parsing the configuration. Packages use Tengine's upstream keepalive
+module, so do not assume nginx's new implicit upstream keepalive behavior.
+
+XQUIC listeners require explicitly configured certificates and keys that are
+readable by the worker user; relative certificate paths are resolved against
+the configuration directory. With Tongsuo 8.5.0, legacy NTLS certificates
+without the required `keyUsage` extension need an explicit policy decision.
+`ssl_force_ntls` belongs only in the default server of every SSL listen address
+it serves. See the [NTLS guide](modules/ngx_tongsuo_ntls/README.md) for the
+server-side switch, SNI behavior and the separate proxy-side SSL_CONF setting.
 
 #### Full-feature source build
 

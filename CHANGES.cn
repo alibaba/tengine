@@ -1,6 +1,9 @@
 Tengine 3.2.0 [2026-12-04]
+日期说明：上述日期为3.2.0的tag日期，并非已确认的公开发布日期。
+历史标题保留版本记录日期，可能与官网公告日期及GitHub发布时间不同。
+
 * 安全： 修复CVE-2026-132779，写链在没有发送进展时反复重投递写事件导致的CPU占用过高，如启用ssl_early_data或通过TLS连接upstream时 (lianglli)
-* 安全： 修复CVE-2026-49975，HTTP/1、HTTP/2和HTTP/3的HPACK/QPACK头部解压炸弹 (lianglli)
+* 安全： 修复CVE-2026-49975，HTTP/2和HTTP/3的HPACK/QPACK头部解压炸弹；头字段数量限制及警告日志同时覆盖HTTP/1，HTTP/1不使用HPACK或QPACK (lianglli)
 * 安全： 修复CVE-2026-9256，ngx_http_rewrite_module重叠捕获组导致的堆缓冲区溢出 (lianglli)
 * 安全： 修复CVE-2026-42945，ngx_http_rewrite_module转义错误导致的缓冲区溢出 (drawing)
 * 安全： 修复CVE-2026-42946，ngx_http_scgi_module和ngx_http_uwsgi_module解析被切分的状态行时越界读 (drawing)
@@ -8,6 +11,33 @@ Tengine 3.2.0 [2026-12-04]
 * 安全： 修复CVE-2026-40701，ngx_http_ssl_module的OCSP解析器释放后使用 (drawing)
 * 安全： 修复CVE-2026-1642，SSL后端提前返回明文响应时在握手前被解析 (drawing)
 * 安全： 修复mod_dubbo的越界读问题 (orbisai0security)
+* 安全： 修复CVE-2026-97205，待完成操作计数器溢出导致请求内存池过早销毁 (lianglli)
+* 安全： 修复CVE-2026-97629，TLS会话票据密钥轮换时存在未初始化密钥 (lianglli)
+* 安全： 修复CVE-2026-93479，HTTP与stream中求值含变量的字符串表达式时缓冲区溢出 (lianglli)
+* 安全： 修复CVE-2026-15176，alias配置下将rewrite后的请求URI映射为路径时缓冲区溢出 (lianglli)
+* 安全： 修复CVE-2026-123640，stream ssl_preread模块对非法ClientHello扩展的解析与其他TLS实现不一致 (lianglli)
+* 安全： 修复CVE-2026-120967，stream客户端证书错误地按默认server而非SNI选中的server校验 (lianglli)
+* 安全： 修复CVE-2026-118899，读取SSL请求体遇到NGX_AGAIN后进入死循环 (lianglli)
+* 安全： 修复CVE-2026-123634，并发解析同名域名时resolver发生释放后使用 (lianglli, pashunchik)
+* 安全： 修复CVE-2026-123007，HTTP/2连接流控窗口溢出；计入排队中的帧，并将违规日志调整为error级别 (lianglli, pashunchik)
+* 安全： 修复CVE-2026-113425，客户端连接重置后mail代理发生释放后使用 (lianglli, pashunchik)
+* 安全： 修复CVE-2026-120993，PROXY protocol v2与动态SSL证书加载同时使用时崩溃 (lianglli)
+* 安全： 修复CVE-2026-125283，try_files与alias同时使用且脚本写入长度不足时，URI格式化发生缓冲区溢出 (lianglli)
+* 安全： 修复CVE-2026-123633，worker_connections耗尽时HTTP/2发生释放后使用，包含在CERT-EU 2026-022回移中 (pashunchik)
+* 安全： 合入CVE-2026-42533修复，regex map捕获组或不可缓存变量在字符串表达式求值期间变化导致脚本缓冲区溢出 (lianglli)
+* 安全： 合入CVE-2026-60005修复，slice或后台缓存更新中访问未初始化的正则捕获组 (lianglli)
+* 安全： 合入CVE-2026-56434修复，避免SSI include子请求重复投递和结束导致的释放后使用 (lianglli)
+* 安全： 合入CVE-2026-42055修复，ignore_invalid_headers off且请求头缓冲区配置过大时，代理到HTTP/2或gRPC后端发生缓冲区溢出 (lianglli)
+* 安全： 合入CVE-2026-48142修复，charset_map的UTF-8解码发生缓冲区越界读 (lianglli)
+* 安全： 合入CVE-2026-42926修复，proxy_set_body代理到HTTP/2后端时发生请求注入 (lianglli)
+* 安全： 合入CVE-2026-27654修复，DAV模块在alias配置下处理COPY/MOVE时路径缓冲区溢出 (lianglli)
+* 安全： 合入CVE-2026-27784修复，32位平台处理特制MP4文件时的安全问题 (lianglli)
+* 安全： 合入CVE-2026-32647修复，处理特制MP4文件时的安全问题 (lianglli)
+* 安全： 合入CVE-2026-27651修复，CRAM-MD5或APOP邮件认证重试时崩溃 (lianglli)
+* 安全： 合入CVE-2026-28753修复，PTR记录向auth_http请求及SMTP XCLIENT命令注入数据 (lianglli)
+* 安全： 合入CVE-2026-28755修复，stream SSL握手错误地接受已被OCSP拒绝的客户端证书 (lianglli)
+* 安全： 合入CVE-2025-53859修复，SMTP auth none向认证服务器泄露内存 (lianglli)
+* 安全： 合入CVE-2024-7347修复，处理特制MP4文件时的安全问题 (lianglli)
 * 功能： 新增指令ssl_force_ntls，使监听端口只提供NTLS（TLCP）服务并拒绝普通TLS连接，http与stream模块均可用 (zhsnew)
 * 功能： 新增指令ssl_ntls_cert_key_usage_check，用于放宽或强制Tongsuo 8.5.0的
   GB/T 20518 sign/enc证书keyUsage检查，http与stream模块均可用 (zhsnew)
@@ -33,9 +63,21 @@ Tengine 3.2.0 [2026-12-04]
 * 功能： 新增configure选项--with-xquic-rpath，将xquic运行时查找路径与链接路径解耦 (lianglli)
 * 功能： 公开ngx_http_upstream_rbtree_lookup()，便于第三方模块按名字查找upstream (lhanjian)
 * 功能： 新增ngx_stream_upstream_check_module模块，为stream（四层）upstream提供主动健康检查；健康检查核心从ngx_http_upstream_check_module泛化并共享，HTTP与stream两侧共用一份共享内存zone、一套peer索引空间和一个check_status状态页 (lianglli)
+* 功能： 使用--with-http_v2_module构建时，通过proxy_http_version 2支持HTTP/2代理到upstream (lianglli)
+* 功能： HTTP与stream支持least_time负载均衡，原生HTTP upstream sticky支持route与drain参数；Tengine自身的session-sticky模块仍独立保留 (lianglli)
+* 功能： 引入nginx共享upstream zone实现中的server ... resolve、resolver与resolver_timeout支持 (lianglli)
+* 功能： SSL对象继承与证书缓存，包括ssl_object_cache_inheritable、ssl_certificate_cache及upstream的proxy/grpc/uwsgi SSL证书缓存 (lianglli)
+* 功能： 通过early_hints转发proxy与gRPC后端的HTTP 103 Early Hints，并通过proxy_pass_trailers转发HTTP响应trailer (lianglli)
+* 功能： predicate location及通过client_body_early_read有条件地提前读取请求体 (lianglli)
+* 功能： 按需开启Control API与ngx_http_json_module，分别使用--with-control-api和--with-http_json_module构建 (lianglli)
+* 功能： HTTP与stream GeoIP模块支持MaxMind DB格式，后端SSL证书支持按iPAddress subjectAltName校验 (lianglli)
+* 功能： 引入nginx的add_header_inherit与add_trailer_inherit、geo的volatile参数、请求端口与SSL签名算法变量 (lianglli)
+* 功能： stream pass模块、stream与mail的PROXY protocol v2输出，以及stream proxy_ssl_alpn (lianglli)
+* 功能： proxy、FastCGI、gRPC、SCGI、uwsgi及可选tunnel模块的upstream socket发送及接收缓冲区指令，与Tengine的proxy_sndbuf_size和proxy_rcvbuf_size并存 (lianglli)
+* 功能： mod_common新增共享内存trie API ngx_shm_trie_create/add/search与ngx_comm_math辅助函数 (lianglli)
 * 变更： stream ssl模块缺证书的启动报错同时提示ssl_enc_certificate与ssl_sign_certificate，与http模块文案对齐 (zhsnew)
 * 变更： 自助编译的默认安装路径由沿用nginx的命名改为tengine：前缀/usr/local/tengine、二进制sbin/tengine、配置conf/tengine.conf、pid文件logs/tengine.pid，与rpm、deb、apk包及容器镜像保持一致。旧版本安装在原路径下，make install不会覆盖它，旧二进制会继续运行；切换后请自行删除旧安装，或通过--prefix、--sbin-path、--conf-path、--pid-path显式保留原有布局 (lianglli)
-* 变更： 升级核心代码到Nginx-1.31.10版本 (lianglli)
+* 变更： 核心由nginx 1.24.0升级到nginx 1.31.10；根目录CHANGES保留上游各版本详细记录。不使用nginx原生QUIC栈，Tengine的HTTP/3仍由xquic提供 (lianglli)
 * 变更： control API的监听地址用-L指定，而非nginx 1.31.10的-l，因为Tengine的-l已用于列出所有指令；control API仅在--with-control-api时编译 (lianglli)
 * 变更： 升级ngx_http_lua_module到0.10.29版本，支持PCRE2并与固定的lua-resty-core版本匹配，此前仅有PCRE2的环境下编译失败 (lianglli)
 * 变更： 默认拥塞控制算法由CUBIC改为BBR [XQUIC] (lurker-Chen)
@@ -43,6 +85,25 @@ Tengine 3.2.0 [2026-12-04]
 * 变更： 合入nginx官方测试集并补充Tengine定制测试用例 (lianglli)
 * 变更： 软件包与CI使用的xquic基线升级到v1.9.8，模块仍兼容v1.8.0至v1.9.8这一代接口，modules/ngx_http_xquic_module/README.md新增各Tengine版本经验证的xquic版本对照表 [XQUIC] (Yanmei-Liu)
 * 变更： 软件包与CI使用的Tongsuo基线升级到8.5.0，其OpenSSL基线由8.4.0的3.0.3变为3.5.4 (lianglli)
+* 变更： proxy_http_version默认值改为1.1。发布软件包使用Tengine自身的upstream keepalive模块，不使用nginx新增的隐式upstream keepalive实现 (lianglli)
+* 变更： 现代TLS库下默认关闭TLSv1与TLSv1.1，保持TLSv1.2与TLSv1.3开启 (lianglli)
+* 变更： 移除旧ssl on指令及HTTP/2 server push；使用listen ... ssl与server级http2指令 (lianglli)
+* 变更： HTTP/2改用RFC 9218优先级机制，忽略RFC 7540优先级信号 (lianglli)
+* 变更： working_directory相对于prefix解析，在配置解析阶段拒绝不存在或非目录的路径 (lianglli)
+* 变更： 拒绝无冒号请求头、过多的chunked framing开销、非法的HTTP/2连接专用头或乱序伪头；缓冲区大小指令拒绝零值 (lianglli)
+* 变更： XSLT过滤器默认禁止加载外部XML实体，通过xml_external_entities按需开启 (lianglli)
+* 变更： TLSv1.3证书压缩需通过ssl_certificate_compression按需开启；未收到close_notify的SSL连接重置不再视为正常关闭 (lianglli)
+* 变更： Perl拆分为独立动态模块包与-perl镜像变体；调试符号从运行时包中分离，并对RPM/APK包与checksum清单签名 (lianglli)
+* 变更： 发布前校验固定依赖版本及重复HTTP/3/HTTPS握手；RELEASE_DRAFT控制公开发布与镜像推送，包括滚动镜像别名 (lianglli)
+* 变更： 新增GCC 15 / Clang 21编译警告门控及阻断式完整功能strict-release构建；扩展stream健康检查、失败reload、HTTP/2流控、NTLS与Dubbo hessian2编解码器回归覆盖 (lianglli)
+* 变更： 将GPL派生的hlist实现替换为ngx_queue，并规范版权文件头 (lianglli)
+* 修复： 修复失败reload后再成功reload时健康检查容器释放后使用，可导致首个upstream请求崩溃，即使没有check指令也会触发 (lianglli)
+* 修复： 按peer数据实际需求计算HTTP/stream共享健康检查zone大小，两种协议都指定check_shm_size时采用较大值 (lianglli)
+* 修复： 配置阶段拒绝未配置或不可读的XQUIC证书，取消./server.crt与./server.key默认值，相对路径按配置目录解析，并在worker降权后再次检查可读性 (lianglli)
+* 修复： 通过grpc_buffer_size限制gRPC响应头字段大小，补齐最初核心同步时遗漏的upstream侧限制 (lianglli)
+* 修复： 将NTLS keyUsage策略复制到SNI选中的连接，显式NTLS设置不再受system_default覆盖；通过API探测保持对旧Tongsuo版本的兼容 (zhsnew)
+* 修复： HPACK常量改为字节数组，修复GCC 15与Clang 21下XQUIC/mod_common构建失败 (lianglli)
+* 修复： 将dyn_resolve_host与nginx upstream的host字段分离，并接受stream listen的default别名；私有round-robin宏保护与T_NGX_HTTP_UPSTREAM_RANDOM对齐 (lianglli)
 * 修复： 修复ngx_http_upstream_check_module在HTTP健康检查复用长连接时未排空响应体的问题 (lianglli)
 * 修复： 修复unix socket类型的upstream server配置check port=时被永久判定为存活，导致backup无法接管的问题 (lianglli)
 * 修复： 健康检查状态改为按peer而非按地址继承，同一后端被多个upstream列出、或同时位于共用zone的HTTP与stream两侧时，reload后不再互相串换健康状态 (lianglli)
@@ -97,7 +158,7 @@ Tengine 3.1.0 [2023-10-27]
 
 
 Tengine 3.0.0 [2023-07-06]
-* 功能： 支持域名，证书，路由的动态无损生效 [tengine-ingress] (drawing, lianglli)
+* 功能： 无需reload或重启worker即可动态配置server、location和upstream [tengine-ingress] (drawing, lianglli)
 * 功能： 支持HTTP/3 (QUIC v1和draft-29)[XQUIC] (lurker-Chen, Kulsk, lianglli)
 * 功能： 支持绕过内核的用户态高性能UDP转发 [XUDP] (D-Wythe, fengidri)
 * 功能： 支持基于header，header值和服务权重的高级路由动态无损生效 [tengine-ingress] (drawing, lianglli)
@@ -151,7 +212,7 @@ Tengine 2.3.3 [2021-03-25]
 
 Tengine 2.3.2 [2019-08-20]
 * 安全： 修复HTTP2安全漏洞CVE-2019-9511, CVE-2019-9513和CVE-2019-9516 (wangfakang)
-* 功能： 支持后端Dubbo协议 (MenqqiWu)
+* 功能： 支持后端Dubbo协议 (MengqiWu)
 * 功能： upstream支持VNSWRR高效负载均衡算法 (wangfakang)
 * 功能： dynamic_resolve模块支持IPv6 (wangfakang)
 * 变更： proxy_connect模块支持动态编译并增加调试日志 (chobits)
@@ -159,17 +220,17 @@ Tengine 2.3.2 [2019-08-20]
 * 变更： 更新健康检查模块使用文档 (zhangqx2010)
 * 变更： 更新README文档(Lin-Buo-Ren)
 * 修复： 修复健康检查模块的JSON输出格式问题 (IYism)
-* 修复： 修复ngx-lua模块在init_worker_by_lua*指令下的问题 (wangfakang)
+* 修复： 防止init_worker_by_lua*修改其他Nginx模块的main_conf (wangfakang)
 * 修复： 修复dyups模块与OpenSSL兼容性问题 (wangfakang)
 
 
 Tengine 2.3.1 [2019-06-18]
-* 功能： stream ssl模块新增$ssl_handshakd_time变量 [mrpre]
+* 功能： stream ssl模块新增$ssl_handshake_time变量 [mrpre]
 * 功能： upstream check模块支持websocket健康检查 (mrpre)
 * 变更： round robin负载均衡算法采用随机起点 (wangfakang)
 * 变更： 升级http lua模块到v0.10.14 (mrpre)
 * 变更： 升级dyups模块到yzprofile/dyups的最新主干版本 (chobits)
-* 变更： 升级Nginx版本到Nginx-1.16.0(MenqqiWu)
+* 变更： 升级Nginx版本到Nginx-1.16.0(MengqiWu)
 * 变更： 支持reqstatus模块的dso编译 (chobits)
 * 变更： 支持upstream dynamic模块的dso编译 (wangfakang)
 * 变更： 支持trim模块的dso编译 (wangfakang)
@@ -199,7 +260,7 @@ Tengine 2.3.0 [2019-03-25]
 * 变更： 更新Lua模块至v0.10.14rc4 [wangfakang]
 * 变更： 更新dyups文档 [lf1029698952]
 * 变更： 对核心代码的修改全部使用宏区分开 [chobits, wangfakang, fankeke, hongxiaolong, imkeeper]
-* 变更： 恢复accpte_filter功能 [wangfakang]
+* 变更： 恢复accept_filter功能 [wangfakang]
 * 修复： 修复dyups模块在和高版本OpenSSL一起编译的报错问题 [wangfakang]
 * 修复： 修复dyups模块init_number初始化逻辑 [FengXingYuXin]
 * 修复： 修复rollback日志进程在reload时可能导致日志写到滚动后的文件里面 [MengqiWu]
@@ -230,15 +291,15 @@ Tengine 2.2.2 [2018-01-26]
 
 
 Tengine 2.2.1 [2017-09-27]
-* 安全： Nginx range过滤器整形溢出漏洞(CVE–2017–7529) [hongxiaolong]
-* 功能： 新增ngx_slab_stat模块，可获取NGINX/Tengine共享内存池的slab和空闲页状态信 [hongxiaolong]
+* 安全： Nginx range过滤器整形溢出漏洞(CVE-2017-7529) [hongxiaolong]
+* 功能： 新增ngx_slab_stat模块，可获取NGINX/Tengine共享内存池的slab和空闲页状态信息 [hongxiaolong]
 * 功能： pipe指令新增rollback参数，可基于时间、文件大小等维度进行日志回滚功能 [MengqiWu]
 * 功能： 新增dns cache功能，可避免dns服务不可用时导致Tengine无法正常启停 [wangfakang]
 * 功能： 新增sysguard_cpu指令，基于cpu保护维度来限制用户的请求 [wangfakang]
 * 变更： 更新range filter模块，避免启始位置为负数 [jinjiu]
 * 变更： 同步nginx官方1.13.4版本的ngx_slab，为了启用slab相关统计信息 [hongxiaolong]
 * 变更： 更新http2相关测试文件：Nginx.pm和HTTP2.pm [chobits]
-* 变更： 更新http2模块，同步nginx官方1.11.6版本http2 [PeterDaveHello]
+* 变更： 更新HTTP/2模块，同步nginx 1.9.8至1.11.6的HTTP/2变更 [PeterDaveHello]
 * 变更： 更新tengine核心文档 [chobits]
 * 变更： 去掉在OS X系统中废弃使用OpenSSL库时的警告信息 [chobits]
 * 变更： 更新travis.yml配置文件 [PeterDaveHello]
@@ -264,13 +325,23 @@ Tengine 2.2.0 [2016-11-29]
 * 变更：   更新reqstatus模块 [cfsego]
 * 修复：   删除ngx_http_named_location中重复代码 [innomentats]
 * 修复：   修复session-sticky模块的缺陷 [detailyang]
-* 修复：   修复rsolve.conf文件解析器的缺陷 [zuopucuen]
+* 修复：   修复resolv.conf文件解析器的缺陷 [zuopucuen]
 * 修复：   修复tfs模块编译警告 [monadbobo]
 * 修复：   dynamic_resolver特性在proxy_pass指令使用变量时会触发段错误 [chobits]
 * 修复：   修复session-sticky模块设置无效的Set-Cookie值的缺陷 [YanagiEiichi]
 * 修复：   修复dyups模块中cf变量未初始化的缺陷 [wangfakang]
 * 修复：   修复健康检查模块中含有重复peers的缺陷 [FqqCS, taoyuanyuan]
 * 修复：   修复concat模块中错误的javascript内容类型 [IYism]
+
+
+Tengine 2.1.2 [2015-12-31]
+* 功能： ngx_http_reqstat_module跟踪被rewrite或error_page内部重定向的请求 [cfsego]
+* 功能： 移植nginx 1.9.7的HTTP/2，并支持SPDY fallback [PeterDaveHello, cfsego]
+* 功能： 新增ngx_debug_pool，用于检查内存池使用情况 [chobits]
+* 功能： 移植nginx的$upstream_cookie变量
+* 修复： 合并ngx_http_dyups_module中的重复peer [FqqCS, taoyuanyuan]
+* 修复： 修复lua-upstream-nginx-module编译失败 [cfsego]
+* 修复： 修复ngx_http_concat_module处理JavaScript不生效 [IYism]
 
 
 Tengine 2.1.1 [2015-08-12]
@@ -305,7 +376,7 @@ Tengine 2.1.0 [2014-12-19]
 * 变更： 合并nginx-1.6.2版本的修改 [cfsego, taoyuanyuan, chobits]
 * 变更： round robin负载均衡算法随机选择某个源站作为循环起点 [taoyuanyuan]
 * 变更： 对共享内存中的碎片进行优化 [chobits]
-* 修复： SPDY/3关闭连接时去掉drop标志 [chobits]
+* 修复： SPDY/3关闭连接时去掉delayed标志 [chobits]
 * 修复： 修复SPDY/3出现连接泄漏的问题 [chobits]
 * 修复： 修复limit_req模块将长度超过255个字符的key截断的问题 [chobits]
 * 修复： 解析/etc/resolv.conf中的IPv6地址出错 [lifeibo]
@@ -351,7 +422,7 @@ Tengine 2.0.0 [2014-01-08]
 * 功能： 健康检查模块支持长连接检查，增加"check_keepalive_requests"指令 [lilbedwin]
 * 功能： trim模块支持SSI和ESI的注释 [taoyuanyuan]
 * 功能： expires_by_types指令支持使用通配符，例如'text/*'匹配子类型 [zhcn381]
-* 功能： 增加$base64_decode_变量前缀，支持计算指定变量的base64解压结果 [yzprofile]
+* 功能： 增加$base64_decode_变量前缀，支持对指定变量进行base64解码 [yzprofile]
 * 功能： 增加$md5_encode_变量前缀，支持计算指定变量的md5哈希 [yzprofile]
 * 功能： 增加$time_http变量，支持按http格式输出当前时间 [flygoast]
 * 功能： 增加$full_request变量，取得原始的请求url，包括协议类型和域名 [yzprofile]
@@ -367,9 +438,9 @@ Tengine 2.0.0 [2014-01-08]
 
 
 Tengine-1.5.2 [2013-11-22]
-* 安全： 修复CVE-2013-4547安全漏洞
+* 安全： 修复请求行中未转义空格后的字符处理错误（CVE-2013-4547），该缺陷始于nginx 0.8.41；感谢Google Security Team的Ivan Fratric
 * 修复： 修复limit_req模块中nodelay无效的问题 [cfsego]
-* 修复： 修复trim模块在替换javascript异常的问题 [taoyuanyuan]
+* 修复： 修复trim模块处理JavaScript注释的问题 [taoyuanyuan]
 
 
 Tengine-1.5.1 [2013-08-29]
@@ -388,7 +459,7 @@ Tengine-1.5.0 [2013-07-31]
 * 功能： 加入accept filter机制，支持在连接接收以后进行过滤处理 [yzprofile]
 * 功能： 现在server_tag指令可以改变默认错误页面的服务器标识 [zhuzhaoyuan]
 * 修复：修复access_log指令中buffer参数失效的问题 [cfsego]
-* 修复：修复session_sticky模块在某些情况下没有发出session cookie的问题 [dinic]
+* 修复：修复session_sticky模块在direct模式下没有发出session cookie的问题 [dinic]
 
 
 Tengine-1.4.6 [2013-05-14]
@@ -416,7 +487,7 @@ Tengine-1.4.4 [2013-03-21]
 * 修复： 修正TFS模块上传大文件可能出错的问题 [zhcn381]
 
 
-Tengine-1.4.3 [2013-1-21]
+Tengine-1.4.3 [2013-01-21]
 * 功能：增加TFS模块，可以通过RESTful接口与TFS分布式文件系统通信 [zhcn381, monadbobo]
 * 功能：增加$sent_cookie_XXX系列变量，可以获取响应中Set-Cookie头的cookie值 [skoo87]
 * 功能：syslog指令的发送地址支持域名 [cfsego]
@@ -504,7 +575,7 @@ Tengine-1.2.3 [2012-02-27]
 
 Tengine-1.2.2 [2012-01-11]
 * 功能：增加输入请求体过滤机制 [cfsego]
-* 功能：邮件模块支持SSL对话 [cfsego]
+* 功能：邮件模块支持ssl_pass_phrase_dialog，用于提供SSL私钥口令 [cfsego]
 * 变更：合并进nginx-1.0.10至nginx-1.0.11之间的修改 [zhuzhaoyuan]
 * 变更：默认关掉lingering_close [zhuzhaoyuan]
 * 修复：修正日志管道时的缺陷 [cfsego]
@@ -519,15 +590,17 @@ Tengine-1.2.1 [2011-12-06]
 
 
 Tengine-1.2.0 [2011-11-29]
+* 首次公开发布。
 * 功能：错误日志和访问日志支持输出到syslog [cfsego]
 * 功能：错误日志和访问日志支持输出到管道的方式 [cfsego]
 * 功能：增加realloc相关的API，包括内存池 [gongyuan]
 * 功能：HTTP日志支持更多的有关时间的变量 [skoo87]
 * 功能：增加backtrace模块，在崩溃时输出调用栈 [monadbobo]
-* 功能：limit_req功能增强，增加白名单，可以有多个条件 [monadbobo]
+* 功能：limit_req模块增加白名单支持 [monadbobo]
+* 功能：同一个location中允许配置多个limit_req指令 [monadbobo]
 * 功能：sysguard模块，在负载和内存占用偏高时进行保护 [lifeibo]
 * 功能：增加API（ngx_http_header_in/ngx_http_header_out），用来取输入和输出的HTTP头信息 [lifeibo]
-* 功能：增加两个变量$request_time_msec和$request_time_usec，分别是相应时间的毫秒表示和微秒表示 [jinglong]
+* 功能：增加$request_time_msec和$request_time_usec变量，分别以毫秒和微秒表示请求时间 [jinglong]
 * 功能：增加footer模块，可以在HTML末尾添加内容（支持变量） [yunxing]
 * 功能：增加变量$conn_requests，记录当前request是连接上的第几个 [lieyuan]
 * 功能：增加变量$host_comment，插入注释功能，以说明哪台机器产生的请求 [yunxing]
@@ -542,9 +615,10 @@ Tengine-1.2.0 [2011-11-29]
 * 功能：配置文件include多个文件时按照字母顺序进行包含 [zhuzhaoyuan]
 * 功能：error_page指令增强，支持default，可以把把上一级设置的error_page重新设定 [zhuzhaoyuan]
 * 功能：增加对每请求的响应时间的统计（cacti，tsar） [jinglong]
-* 功能：增加指令server_tag，更强大的控制HTTP服务器的Server头是否显示以及内容是什么 [jinglong]
-* 功能：自动调整worker进程的数目和绑定CPU亲缘性 [cfsego]
-* 功能：增加指令ssl_pass_phrase_dialog，SSL对key进行加密功能 [cfsego]
+* 功能：增加指令server_tag；原英文变更记录署名zhuzhaoyuan，原中文变更记录署名jinglong。
+* 功能：worker_processes支持auto，根据CPU核心数自动设置worker进程数量 [cfsego]
+* 功能：worker_cpu_affinity支持auto，自动绑定worker进程的CPU亲和性 [cfsego]
+* 功能：增加ssl_pass_phrase_dialog指令，用于提供SSL私钥口令 [cfsego]
 * 功能：增加-s选项的start参数 [zhuzhaoyuan]
 * 功能：增加-m选项，可以把已编译的模块列出来 [zhuzhaoyuan]
 * 变更：更改msie_padding的默认值为关掉 [zhuzhaoyuan]

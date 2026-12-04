@@ -1,12 +1,17 @@
 Changes with Tengine 3.2.0                                         04 Dec 2026
 
+    The date above is the tag date, not a confirmed public release date.
+    Historical headings retain version-record dates; website announcements
+    and GitHub publication timestamps may differ.
+
     *) Security: fixed CVE-2026-132779, excessive CPU usage caused by
        repeated posting of write events when the write chain made no
        sending progress, e.g. when using "ssl_early_data" or when
        connecting to upstream servers over TLS (lianglli)
 
-    *) Security: fixed CVE-2026-49975, HPACK/QPACK header decompression bomb
-       in HTTP/1, HTTP/2 and HTTP/3 (lianglli)
+    *) Security: fixed CVE-2026-49975, HPACK/QPACK header decompression bombs
+       in HTTP/2 and HTTP/3; header-count limits and warning logs also cover
+       HTTP/1, which does not use HPACK or QPACK (lianglli)
 
     *) Security: fixed CVE-2026-9256, heap buffer overflow with overlapping
        captures in ngx_http_rewrite_module (lianglli)
@@ -28,6 +33,93 @@ Changes with Tengine 3.2.0                                         04 Dec 2026
        an SSL backend was parsed before the handshake (drawing)
 
     *) Security: fixed an out-of-bounds read in mod_dubbo (orbisai0security)
+
+    *) Security: fixed CVE-2026-97205, pending-operation counter overflow
+       causing premature request-pool destruction (lianglli)
+
+    *) Security: fixed CVE-2026-97629, an uninitialized TLS session ticket
+       key during rotation (lianglli)
+
+    *) Security: fixed CVE-2026-93479, buffer overflow while evaluating
+       string expressions with variables in HTTP and stream (lianglli)
+
+    *) Security: fixed CVE-2026-15176, buffer overflow when mapping a
+       rewritten request URI to a path with alias (lianglli)
+
+    *) Security: fixed CVE-2026-123640, inconsistent parsing of malformed
+       ClientHello extensions in the stream ssl_preread module (lianglli)
+
+    *) Security: fixed CVE-2026-120967, stream client certificates being
+       verified against the default server instead of the SNI server
+       (lianglli)
+
+    *) Security: fixed CVE-2026-118899, an endless loop while reading an
+       SSL request body after NGX_AGAIN (lianglli)
+
+    *) Security: fixed CVE-2026-123634, resolver use-after-free during
+       concurrent resolution of the same name (lianglli, pashunchik)
+
+    *) Security: fixed CVE-2026-123007, HTTP/2 connection flow-control
+       window overflow; queued frames are included in the accounting and
+       violations are logged at error level (lianglli, pashunchik)
+
+    *) Security: fixed CVE-2026-113425, mail proxy use-after-free after a
+       client connection reset (lianglli, pashunchik)
+
+    *) Security: fixed CVE-2026-120993, a crash with PROXY protocol v2 and
+       dynamic SSL certificate loading (lianglli)
+
+    *) Security: fixed CVE-2026-125283, buffer overflow in try_files URI
+       formatting with alias and a script underwrite (lianglli)
+
+    *) Security: fixed CVE-2026-123633, HTTP/2 use-after-free when
+       worker_connections were exhausted, included in the CERT-EU
+       2026-022 backport (pashunchik)
+
+    *) Security: inherited CVE-2026-42533 fixes for script buffer overflow
+       when regex map captures or non-cacheable variables change during
+       string-expression evaluation (lianglli)
+
+    *) Security: inherited CVE-2026-60005 fixes for uninitialized regex
+       capture access with slice or background cache updates (lianglli)
+
+    *) Security: inherited CVE-2026-56434 fixes for use-after-free caused
+       by duplicate posting and finalization of SSI include subrequests
+       (lianglli)
+
+    *) Security: inherited CVE-2026-42055 fixes for oversized request
+       header buffer overflow when proxying to HTTP/2 or gRPC backends
+       with ignore_invalid_headers off (lianglli)
+
+    *) Security: inherited CVE-2026-48142 fixes for UTF-8 charset_map
+       decoding buffer overreads (lianglli)
+
+    *) Security: inherited CVE-2026-42926 fixes for request injection with
+       proxy_set_body when proxying to an HTTP/2 backend (lianglli)
+
+    *) Security: inherited CVE-2026-27654 fixes for COPY/MOVE path buffer
+       overflow with alias in the DAV module (lianglli)
+
+    *) Security: inherited CVE-2026-27784 fixes for crafted MP4 files on
+       32-bit platforms (lianglli)
+
+    *) Security: inherited CVE-2026-32647 fixes for crafted MP4 files
+       (lianglli)
+
+    *) Security: inherited CVE-2026-27651 fixes for crashes during mail
+       authentication retries with CRAM-MD5 or APOP (lianglli)
+
+    *) Security: inherited CVE-2026-28753 fixes for PTR record injection
+       into auth_http requests and SMTP XCLIENT commands (lianglli)
+
+    *) Security: inherited CVE-2026-28755 fixes for stream SSL handshakes
+       accepting client certificates rejected by OCSP (lianglli)
+
+    *) Security: inherited CVE-2025-53859 fixes for memory disclosure to
+       the authentication server with SMTP auth none (lianglli)
+
+    *) Security: inherited CVE-2024-7347 fixes for crafted MP4 files
+       (lianglli)
 
     *) Feature: add new directive ssl_force_ntls to serve NTLS (TLCP) only
        on a listen port, rejecting plain TLS connections, in both the http
@@ -111,6 +203,51 @@ Changes with Tengine 3.2.0                                         04 Dec 2026
        HTTP and stream sides use one shared-memory zone, one peer index space
        and one check_status page (lianglli)
 
+    *) Feature: HTTP/2 proxying to upstream servers with
+       proxy_http_version 2, when built with --with-http_v2_module
+       (lianglli)
+
+    *) Feature: least_time load balancing in HTTP and stream, and native
+       HTTP upstream sticky affinity with route and drain server
+       parameters; Tengine's session-sticky module remains available
+       separately (lianglli)
+
+    *) Feature: upstream server ... resolve, resolver and resolver_timeout
+       support from nginx's shared upstream-zone implementation (lianglli)
+
+    *) Feature: SSL object inheritance and certificate caches, including
+       ssl_object_cache_inheritable, ssl_certificate_cache and upstream
+       proxy/grpc/uwsgi SSL certificate caches (lianglli)
+
+    *) Feature: HTTP 103 Early Hints from proxy and gRPC backends with
+       early_hints, and HTTP response trailer forwarding with
+       proxy_pass_trailers (lianglli)
+
+    *) Feature: predicate locations and conditional early request-body
+       reads with client_body_early_read (lianglli)
+
+    *) Feature: opt-in Control API and ngx_http_json_module, built with
+       --with-control-api and --with-http_json_module respectively
+       (lianglli)
+
+    *) Feature: MaxMind DB support in HTTP and stream GeoIP modules, and
+       backend SSL certificate verification using iPAddress subjectAltName
+       (lianglli)
+
+    *) Feature: add_header_inherit and add_trailer_inherit, the geo volatile
+       parameter, and request-port and SSL signature-algorithm variables
+       inherited from nginx (lianglli)
+
+    *) Feature: stream pass module, PROXY protocol v2 output in stream and
+       mail, and stream proxy_ssl_alpn (lianglli)
+
+    *) Feature: upstream socket send/receive buffer directives in proxy,
+       FastCGI, gRPC, SCGI, uwsgi and the optional tunnel module, alongside
+       Tengine's proxy_sndbuf_size and proxy_rcvbuf_size (lianglli)
+
+    *) Feature: shared-memory trie APIs ngx_shm_trie_create/add/search and
+       ngx_comm_math helpers in mod_common (lianglli)
+
     *) Change: the start-up error of the stream ssl module about the
        missing certificates now also mentions the ssl_enc_certificate and
        ssl_sign_certificate NTLS directives, aligning it with the http
@@ -126,7 +263,10 @@ Changes with Tengine 3.2.0                                         04 Dec 2026
        over, or keep the previous layout by passing --prefix, --sbin-path,
        --conf-path and --pid-path explicitly (lianglli)
 
-    *) Change: update core to Nginx-1.31.10 (lianglli)
+    *) Change: update core from nginx 1.24.0 to nginx 1.31.10; the root
+       CHANGES file preserves the detailed upstream release history.
+       nginx's native QUIC stack is not used: Tengine's HTTP/3 remains
+       provided by xquic (lianglli)
 
     *) Change: the control API listens on the address given by "-L", not the
        "-l" of nginx 1.31.10, because "-l" already lists all directives in
@@ -154,6 +294,78 @@ Changes with Tengine 3.2.0                                         04 Dec 2026
     *) Change: the Tongsuo baseline used by the packages and by CI moved to
        8.5.0, whose OpenSSL base is 3.5.4 rather than the 3.0.3 of 8.4.0
        (lianglli)
+
+    *) Change: proxy_http_version defaults to 1.1. Release packages use
+       Tengine's upstream keepalive module, not nginx's new implicit
+       upstream keepalive implementation (lianglli)
+
+    *) Change: TLSv1 and TLSv1.1 are disabled by default with modern TLS
+       libraries; TLSv1.2 and TLSv1.3 remain enabled (lianglli)
+
+    *) Change: remove the obsolete ssl on directive and HTTP/2 server push;
+       use listen ... ssl and the per-server http2 directive (lianglli)
+
+    *) Change: HTTP/2 uses RFC 9218 extensible prioritization; RFC 7540
+       priority signals are ignored (lianglli)
+
+    *) Change: resolve working_directory relative to the prefix and reject
+       missing or non-directory paths while parsing the configuration
+       (lianglli)
+
+    *) Change: reject header lines without a colon, excess chunked framing
+       overhead, and invalid HTTP/2 connection-specific or out-of-order
+       pseudo-headers; buffer-size directives reject zero (lianglli)
+
+    *) Change: external XML entities are disabled by default in the XSLT
+       filter; xml_external_entities controls opt-in loading (lianglli)
+
+    *) Change: TLSv1.3 certificate compression is opt-in via
+       ssl_certificate_compression; SSL resets without close_notify are
+       no longer treated as clean shutdowns (lianglli)
+
+    *) Change: package Perl as a separate dynamic-module package and as
+       -perl image variants; split debug symbols from runtime packages
+       and sign RPM/APK packages and checksum manifests (lianglli)
+
+    *) Change: verify pinned dependency versions and repeated HTTP/3/HTTPS
+       handshakes before release; RELEASE_DRAFT gates public release and
+       image publishing, including rolling image aliases (lianglli)
+
+    *) Change: add a GCC 15 / Clang 21 compiler-warning gate and a blocking
+       full-feature strict-release build; extend regression coverage for
+       stream health checks, failed reloads, HTTP/2 flow control, NTLS and
+       the Dubbo hessian2 codec (lianglli)
+
+    *) Change: replace the GPL-derived hlist implementation with ngx_queue
+       and normalize copyright headers (lianglli)
+
+    *) Bugfix: fixed health-check container use-after-free after a failed
+       reload followed by a successful reload, which could crash the first
+       upstream request even without check directives (lianglli)
+
+    *) Bugfix: size the shared HTTP/stream health-check zone from the peer
+       data it must hold, honoring the larger check_shm_size when both
+       protocols specify it (lianglli)
+
+    *) Bugfix: reject missing or unreadable XQUIC certificates at
+       configuration time, remove ./server.crt and ./server.key defaults,
+       resolve relative paths against the configuration directory and
+       recheck readability after worker privilege dropping (lianglli)
+
+    *) Bugfix: limit gRPC response header field sizes with grpc_buffer_size;
+       this upstream-side limit was omitted from the initial core sync
+       (lianglli)
+
+    *) Bugfix: copy the NTLS keyUsage policy to SNI-selected connections
+       and enforce explicit NTLS settings against system_default; API
+       probes preserve compatibility with older Tongsuo versions (zhsnew)
+
+    *) Bugfix: initialize HPACK constants as byte arrays and fix the
+       XQUIC/mod_common build with GCC 15 and Clang 21 (lianglli)
+
+    *) Bugfix: separate dyn_resolve_host from nginx's upstream host field
+       and accept the default alias for stream listen; align private
+       round-robin guards with T_NGX_HTTP_UPSTREAM_RANDOM (lianglli)
 
     *) Bugfix: drain the HTTP health-check response body for keepalive-safe
        connection reuse in ngx_http_upstream_check_module (lianglli)
@@ -401,7 +613,7 @@ Changes with Tengine 2.3.2                                         20 Aug 2019
     *) Security: fixed CVE-2019-9511, CVE-2019-9513 and CVE-2019-9516. (wangfakang)
 
     *) Feature: added dubbo_pass directive to
-       support the back-end HTTP to Dubbo protocol. (MenqqiWu)
+       support the back-end HTTP to Dubbo protocol. (MengqiWu)
 
     *) Feature: added VNSWRR algorithm for upstream module. (wangfakang)
 
@@ -427,7 +639,7 @@ Changes with Tengine 2.3.2                                         20 Aug 2019
 
 Changes with Tengine 2.3.1                                         18 Jun 2019
 
-    *) Feature: add $ssl_handshakd_time variable for stream ssl module (mrpre)
+    *) Feature: add $ssl_handshake_time variable for stream ssl module (mrpre)
 
     *) Feature: support websocket check of upstream check module (mrpre)
 
@@ -437,7 +649,7 @@ Changes with Tengine 2.3.1                                         18 Jun 2019
 
     *) Change: update dyups to master branch of yzprofile/dyups (chobits)
 
-    *) Change: update core to Nginx-1.16.0 (MenqqiWu)
+    *) Change: update core to Nginx-1.16.0 (MengqiWu)
 
     *) Change: support dynamic module for reqstatus (chobits)
 
@@ -505,7 +717,7 @@ Changes with Tengine 2.3.0                                         25 Mar 2019
     *) Change: changes of the core code are all guarded by macros.
        (chobits, wangfakang, fankeke, hongxiaolong, imkeeper)
 
-    *) Change: rollback  accpte_filter feature. (wangfakang)
+    *) Change: restored the accept_filter feature. (wangfakang)
 
     *) Bugfix: fixed compilation error of dyups module compiled
        with a higher version of OpenSSL. (wangfakang)
@@ -529,7 +741,7 @@ Changes with Tengine 2.3.0                                         25 Mar 2019
     *) Bugfix: fixed compatibility for --with-openssl
        and --with-openssl-async. (mrpre)
 
-    *) Bugfix: fixed bug that function ngx_http_top_intput_body_filter
+    *) Bugfix: fixed bug that function ngx_http_top_input_body_filter
        is removed mistakenly. (chobits)
 
     *) Bugfix: fixed reuse_port and accept_mutex conflict. (innomentats)
@@ -571,7 +783,7 @@ Changes with Tengine 2.2.2                                         26 Jan 2018
 Changes with Tengine 2.2.1                                         27 Sep 2017
 
     *) Security: range filter protect from total size overflows.
-       (CVE–2017–7529) (hongxiaolong)
+       (CVE-2017-7529) (hongxiaolong)
 
     *) Feature: added ngx_slab_stat module to show shared memory statistics.
        (hongxiaolong)
@@ -648,7 +860,7 @@ Changes with Tengine 2.2.0                                         29 Nov 2016
 
     *) Bugfix:  fixed bug of session-sticky module. (detailyang)
 
-    *) Bugfix:  fixed bug of resolve.conf parser. (zuopucuen)
+    *) Bugfix:  fixed bug of resolv.conf parser. (zuopucuen)
 
     *) Bugfix:  fixed the compile warning of tfs module. (monadbobo)
 
@@ -666,6 +878,26 @@ Changes with Tengine 2.2.0                                         29 Nov 2016
 
     *) Bugfix:  fixed bug of wrong javascript content-type in concat module.
        (IYism)
+
+
+Changes with Tengine 2.1.2                                         31 Dec 2015
+
+    *) Feature: ngx_http_reqstat_module tracks requests internally
+       redirected by rewrite or error_page. (cfsego)
+
+    *) Feature: port HTTP/2 from nginx 1.9.7 with SPDY fallback.
+       (PeterDaveHello, cfsego)
+
+    *) Feature: add ngx_debug_pool to inspect memory pool usage. (chobits)
+
+    *) Feature: port the $upstream_cookie variable from nginx.
+
+    *) Bugfix: merge duplicate peers in ngx_http_dyups_module.
+       (FqqCS, taoyuanyuan)
+
+    *) Bugfix: fix compilation of lua-upstream-nginx-module. (cfsego)
+
+    *) Bugfix: fix JavaScript handling in ngx_http_concat_module. (IYism)
 
 
 Changes with Tengine 2.1.1                                         12 Aug 2015
@@ -757,7 +989,7 @@ Changes with Tengine 2.0.3                                         30 May 2014
        according to specific key (domain, url, etc). (cfsego)
 
     *) Feature: added support for generating package of debian/ubuntu
-       format(*.deb). (betetrpm, szepeviktmr)
+       format(*.deb). (betetrpm, szepeviktor)
 
     *) Change: merged changes between nginx-1.4.6 and nginx-1.4.7. (chobits)
 
@@ -773,14 +1005,14 @@ Changes with Tengine 2.0.3                                         30 May 2014
     *) Bugfix: fixed bugs of SPDY protocol. (chobits)
 
 
-Changes with Tengine 2.0.2                                       28 March 2014
+Changes with Tengine 2.0.2                                         28 Mar 2014
 
     *) Bugfix: send output queue after processing of read event in SPDY. (chobits)
 
     *) Bugfix: CVE-2014-0133 and CVE-2014-0088. (chobits)
 
 
-Changes with Tengine 2.0.1                                       06 March 2014
+Changes with Tengine 2.0.1                                         06 Mar 2014
 
     *) Feature: now non-buffering request body mechanism supports chunked input.
        (yaoweibin)
@@ -836,8 +1068,8 @@ Changes with Tengine 2.0.0                                       08 Jan 2014
     *) Feature: now directive "expires_by_types" supports wildcard such as
        "text/*". (zhcn381)
 
-    *) Feature: added variables starting with "$base64_decode_" to encode
-       variables in base64. (yzprofile)
+    *) Feature: added variables starting with "$base64_decode_" to decode
+       base64-encoded variables. (yzprofile)
 
     *) Feature: added variables starting with "$md5_encode_" to encode variables
        in md5. (yzprofile)
@@ -854,7 +1086,8 @@ Changes with Tengine 2.0.0                                       08 Jan 2014
     *) Feature: added a variable "$raw_uri" to get the original URI without
        arguments. (flygoast)
 
-    *) Feature: added support for logging subrequests in nanoseconds. (jinglong)
+    *) Feature: added support for logging subrequest times in microseconds.
+       (jinglong)
 
     *) Feature: added a new API function to encode URL into base64. (lilbedwin)
 
@@ -1189,7 +1422,8 @@ Changes with Tengine 1.2.2                                         11 Jan 2012
 
     *) Feature: added the input body filter mechanism. (cfsego)
 
-    *) Feature: added SSL dialog support to the mail module. (cfsego)
+    *) Feature: added ssl_pass_phrase_dialog support to the mail module
+       to supply SSL private-key passphrases. (cfsego)
 
     *) Change: merged changes between nginx-1.0.10 and nginx-1.0.11.
        (zhuzhaoyuan)
@@ -1210,7 +1444,7 @@ Changes with Tengine 1.2.2                                         11 Jan 2012
        (cfsego)
 
 
-Changes with Tengine 1.2.1                                         06 Dev 2011
+Changes with Tengine 1.2.1                                         06 Dec 2011
 
     *) Bugfix: fixed a segmentation fault bug when using default error log
        or access log. (yzprofile)
@@ -1262,7 +1496,9 @@ Changes with Tengine 1.2.0                                         29 Nov 2011
     *) Feature: added response time statistics to the stub_status module.
        (jinglong)
 
-    *) Feature: added the 'server_tag' directive. (zhuzhaoyuan)
+    *) Feature: added the 'server_tag' directive. The original English
+       changelog credits zhuzhaoyuan; the original Chinese changelog
+       credits jinglong.
 
     *) Feature: now the 'worker_processes' supports the 'auto' parameter, which
        sets the worker process numbers to the cores automatically. (cfsego)
