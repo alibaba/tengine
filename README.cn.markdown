@@ -8,7 +8,7 @@
 
 [English](README.markdown) | 简体中文
 
-[![GitHub license](https://img.shields.io/github/license/alibaba/tengine.svg)](https://github.com/alibaba/tengine/blob/main/LICENSE)
+[![GitHub license](https://img.shields.io/github/license/alibaba/tengine.svg)](https://github.com/alibaba/tengine/blob/master/LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/alibaba/tengine.svg)](https://github.com/alibaba/tengine/stargazers)
 [![Contributions welcome](https://img.shields.io/badge/contributions-welcome-orange.svg)](https://github.com/alibaba/tengine/issues/new/choose)
 [![Build Status](https://github.com/alibaba/tengine/actions/workflows/ci.yml/badge.svg)](https://github.com/alibaba/tengine/actions/workflows/ci.yml)
@@ -18,7 +18,7 @@
 ## 简介
 Tengine 是一款高性能 Web 服务器和反向代理，最初由亚洲最大的电子商务网站[淘宝](https://en.wikipedia.org/wiki/Taobao)开发。它提供 HTTP/3、Kubernetes Ingress 支持、无需停机的动态配置、主动 upstream 健康检查以及 NTLS/TLCP（SM2/SM3/SM4），同时与 [nginx](https://nginx.org) 保持 100% 兼容。Tengine 已在全球排名前 100 的部分网站中证明了其稳定性和高效性，包括 [taobao.com](https://www.taobao.com) 和 [tmall.com](https://www.tmall.com)。
 
-Tengine 于 2011 年 12 月开源，由 Tengine 团队持续开发，核心成员来自淘宝、搜狗及其他互联网公司。Tengine 是一个社区项目，欢迎所有人[参与贡献](https://github.com/alibaba/tengine)。
+Tengine 于 2011 年 11 月开源，由 Tengine 团队持续开发，核心成员来自淘宝、搜狗及其他互联网公司。Tengine 是一个社区项目，欢迎所有人[参与贡献](https://github.com/alibaba/tengine)。
 
 ## 功能特性
 * 继承 nginx-1.31.10 的全部功能，与 nginx 保持 100% 兼容。
@@ -40,7 +40,7 @@ Tengine 于 2011 年 12 月开源，由 Tengine 团队持续开发，核心成�
 * 增强运维监控能力，包括异步日志及日志回滚、DNS 缓存、内存使用统计等。
 * 提供请求及 upstream 交互各阶段的细粒度计时统计变量。
 * stream 模块支持 `server_name`。
-* 提供更多负载均衡方式，包括一致性哈希、会话保持，以及时间复杂度 O(1)、空间复杂度 O(n) 的加权轮询。
+* 提供更多负载均衡方式，包括一致性哈希、`least_time`、upstream `sticky` 会话亲和性、Tengine 会话保持，以及时间复杂度 O(1)、空间复杂度 O(n) 的加权轮询。
 * 支持输入体过滤器，便于构建 Web 应用防火墙。
 * 支持高效的动态脚本语言 Lua，便于扩展核心功能。
 * 限制 upstream 的重试次数（proxy、memcached、fastcgi、scgi、uwsgi）。
@@ -57,7 +57,16 @@ Tengine 于 2011 年 12 月开源，由 Tengine 团队持续开发，核心成�
 * 可选择在 TLS 监听端口接受 HTTP 流量。
 * 支持 HTTP 连接使用情况调试。
 * 支持在响应体末尾追加内容。
+* 使用 `--with-http_v2_module` 构建时，支持通过 HTTP/2 代理到 upstream。
+* 支持 HTTP 103 Early Hints、SSL 证书缓存和响应 trailer 转发。
+* 支持 predicate location，以及通过 `client_body_early_read` 有条件地提前读取请求体。
 * ……
+
+功能是否可用取决于构建选项。Tengine 使用 xquic 提供 HTTP/3，不使用 nginx 原生 QUIC
+实现。Control API、`ngx_http_json_module` 和 `ngx_http_tunnel_module` 需按需开启；
+打包辅助脚本中的 zstd 和 GeoIP 同样需按需开启。Control API 使用 `-L`，因为 Tengine
+的 `-l` 已用于列出指令。3.2.0 的功能、安全修复及升级行为变化见
+[CHANGES.cn](CHANGES.cn)（[English](CHANGES.te)）。
 
 ## 安装
 
@@ -66,11 +75,15 @@ Tengine 于 2011 年 12 月开源，由 Tengine 团队持续开发，核心成�
 每次发布都会提供包含完整功能集的多架构（amd64 + arm64）镜像，内置 Tongsuo（NTLS）、xquic（QUIC/HTTP-3）和 Lua：
 
 ```bash
-docker pull ghcr.io/alibaba/tengine:latest         # Debian based
-docker pull ghcr.io/alibaba/tengine:latest-alpine  # Alpine based, smaller
+docker pull ghcr.io/alibaba/tengine:latest  # Debian based
+docker pull ghcr.io/alibaba/tengine:alpine  # Alpine based, smaller
 
 docker run --rm -p 8080:80 ghcr.io/alibaba/tengine:latest
 ```
+
+滚动别名 `latest` 和 `alpine` 仅在正式镜像发布时更新。使用 `3.2.0` /
+`3.2.0-alpine` 固定已发布的正式版本，或使用明确的 RC 标签获取候选版本。
+草稿验证构建不会发布镜像或移动滚动别名。
 
 服务器二进制为 `/usr/sbin/tengine`，主配置为 `/etc/tengine/tengine.conf`；可将自定义 server 配置放入 `/etc/tengine/conf.d/`。
 
@@ -134,6 +147,20 @@ sudo make install
 >     --conf-path=/usr/local/nginx/conf/nginx.conf \
 >     --pid-path=/usr/local/nginx/logs/nginx.pid
 > ```
+
+#### 兼容性与升级说明
+
+升级后的核心在现代 TLS 库下默认使用 TLSv1.2/TLSv1.3，`proxy_http_version` 默认值为
+`1.1`。已移除的 `ssl on` 指令应改为 `listen ... ssl`；HTTP/2 server push 不再支持。
+`working_directory` 路径相对于 prefix 解析，并在解析配置时校验。
+软件包使用 Tengine 自身的 upstream keepalive 模块，不能直接套用 nginx 新增的
+隐式 upstream keepalive 行为。
+
+XQUIC 监听端口必须显式配置证书和密钥，并确保 worker 用户可读；相对证书路径按配置
+文件目录解析。使用 Tongsuo 8.5.0 时，缺少所需 `keyUsage` 扩展的旧 NTLS 证书需要
+显式决定检查策略。`ssl_force_ntls` 只能配置在其服务的每个 SSL listen 地址的
+默认 server 中。服务端开关、SNI 行为及独立的代理侧 SSL_CONF 配置见
+[NTLS 指南](modules/ngx_tongsuo_ntls/README.md)。
 
 #### 完整功能源码构建
 
