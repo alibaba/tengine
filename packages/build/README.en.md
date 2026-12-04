@@ -477,17 +477,50 @@ downloads. The first build downloads roughly 17 MB of dependency sources to
 
 ### Source Build on Linux
 
-The root [From source](../../README.markdown#from-source) example uses system
-OpenSSL and does not include Tongsuo/NTLS, xquic/HTTP-3, or Lua. On a standard
-Linux system, install a C compiler, make, and OpenSSL, PCRE2 (or PCRE1), and zlib
-development packages, then run `./configure`, `make`, and `sudo make install`
-from the source root. Configure generates a root wrapper Makefile, so plain
-`make` forwards to the build directory without requiring `-f objs/Makefile`.
+#### Basic Source Build
 
-Follow [Full-feature source build](../../README.markdown#full-feature-source-build)
-for the complete default release module set. It also requires CMake ≥ 3.5,
+By default, `./configure` enables HTTP SSL with system OpenSSL; it does not
+build Tongsuo/NTLS, xquic/HTTP-3, or Lua. On a standard Linux system, install a
+C compiler, make, and the OpenSSL, PCRE2 (or PCRE1), and zlib development packages.
+For example, on Debian/Ubuntu:
+
+```sh
+sudo apt-get update
+sudo apt-get install build-essential libssl-dev libpcre2-dev zlib1g-dev
+```
+
+Run these commands from the source root:
+
+```sh
+./configure
+make
+sudo make install
+```
+
+`configure` generates a root wrapper Makefile, so `make` forwards to the
+build directory without requiring `-f objs/Makefile`.
+
+| Item | Default path |
+|---|---|
+| Binary | `/usr/local/tengine/sbin/tengine` |
+| Configuration | `/usr/local/tengine/conf/tengine.conf` |
+| PID file | `/usr/local/tengine/logs/tengine.pid` |
+| Error log | `/usr/local/tengine/logs/error.log` |
+| Access log | `/usr/local/tengine/logs/access.log` |
+| Dynamic modules | `/usr/local/tengine/modules` |
+
+Use `--prefix` to change the installation directory. Use `--sbin-path`,
+`--conf-path`, `--pid-path`, `--error-log-path`, `--http-log-path`, or
+`--modules-path` to set individual paths. Run `./configure --help` for the full
+list of options. If upgrading a source installation from 3.1.0 or earlier,
+see [Legacy Source Installation Paths](#legacy-source-installation-paths).
+
+#### Release Module Set
+
+To build the default release module set on Linux, including Tongsuo/NTLS,
+xquic/HTTP-3, Lua, and the Perl dynamic module, you also need CMake ≥ 3.5,
 a C++ compiler, Perl and its development library, curl, and CA certificates.
-Example dependencies on Debian/Ubuntu:
+For example, on Debian/Ubuntu:
 
 ```sh
 sudo apt-get update
@@ -502,37 +535,75 @@ The configure helper itself defaults Perl to disabled. zstd and GeoIP remain
 disabled, matching default release recipes. RPM systems may also split Perl core
 modules: Tongsuo 8.5.0 needs `Time::Piece` and `IPC::Cmd`, and the embedded Perl
 module needs `ExtUtils::Embed`. Install their `perl(...)` providers and
-`perl-devel` (or the complete `perl-core` set on EL7), then check before building:
+`perl-devel` (or the complete `perl-core` set on EL7).
+
+On Alpine/musl, export `TENGINE_WITH_BACKTRACE=no` before `./configure`.
+If a newer compiler (such as GCC 15 or Clang 21) needs compatibility flags,
+export `TENGINE_DEP_CFLAGS="-std=gnu17 -Wno-error"` before running the example.
+The dependency helper applies these flags to Tongsuo and xquic, and the example
+passes them to Tengine's second Tongsuo build through `--with-openssl-opt`.
+The environment variable alone does not affect the second build;
+`--with-cc-opt="-Wno-error"` only affects Tengine.
+
+Run the following commands from the source root, using paths without whitespace.
+Keep the `objs-full.*` directory directly under the source root: the Perl XS build
+uses fixed relative paths and does not work if the directory is under `dist` or
+outside the source tree.
 
 ```sh
 perl -MTime::Piece -MIPC::Cmd -MExtUtils::Embed -e 1
+packages/build/fetch-deps.sh --outdir dist/deps
+build_dir=$(mktemp -d "$PWD/dist/tengine-tls.XXXXXX")
+objs_dir=$(mktemp -d "$PWD/objs-full.XXXXXX")
+packages/build/build-deps.sh --workdir "$build_dir" \
+    --libdir /usr/lib/tengine --env-relative-to "$PWD"
+. "$build_dir/deps-env.sh"
+export TENGINE_WITH_PERL=yes
+./configure $(sh packages/build/configure-args.sh) \
+    --builddir="$objs_dir" \
+    --with-cc-opt="-Wno-error" \
+    --with-ld-opt="$(sh packages/build/configure-args.sh --print-ld-opt)" \
+    --with-openssl-opt="$(sh packages/build/configure-args.sh --print-openssl-opt) ${TENGINE_DEP_CFLAGS:-}"
+make
+LD_LIBRARY_PATH="$TENGINE_XQUIC_LIB:$LUAJIT_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    "$objs_dir/nginx" -V
 ```
 
-On Alpine/musl, export `TENGINE_WITH_BACKTRACE=no` before `./configure`.
-Run all commands from the source root, and use source/dependency paths without
-whitespace. Dependencies go under `dist/tengine-tls.*`, while the `objs-full.*`
-object directory stays directly under the source root. The Perl XS build uses
-fixed relative paths; do not nest the object directory under `dist` or place it
-outside the source tree.
+The example builds and checks an uninstalled binary using the package layout,
+not the default source prefix. `make install` does not deploy the private
+libraries or Lua runtime from `staging`, create the `tengine` account, or set up
+runtime directories. For a complete installation, use `packages/build/build.sh auto`
+to [build a native package](#native-builds), then install it with your package manager.
+See [TLS Build Safety](#tls-build-safety) before building Tongsuo and xquic manually.
 
-The example builds and checks an uninstalled binary. Set `LD_LIBRARY_PATH` to
-this build's xquic and LuaJIT library directories when running it. `make install`
-does not deploy the private libraries or Lua runtime in `staging`, nor create the
-`tengine` account. For a complete installation, build a native package with
-`build.sh auto`, then install it using the distribution's package manager.
+#### Legacy Source Installation Paths
 
-`--with-cc-opt="-Wno-error"` affects Tengine only, not either Tongsuo build. For
-newer compilers requiring compatibility flags, export
-`TENGINE_DEP_CFLAGS="-std=gnu17 -Wno-error"` before building dependencies. This
-applies to Tongsuo and xquic in the dependency helper. The root example also
-appends `${TENGINE_DEP_CFLAGS:-}` to `--with-openssl-opt`, explicitly forwarding
-these flags to Tengine's second Tongsuo build. The environment variable alone
-does not affect that second build; packaging callers also need to ensure it is
-forwarded there when using such flags.
+Tengine 3.2.0 changed the default source installation prefix from `/usr/local/nginx`
+to `/usr/local/tengine` and renamed the executable, configuration, and PID file.
+`make install` does not replace a source installation in the old layout; the old
+binary may still be serving traffic.
+
+If any binary, configuration, or PID path is left at its default, `configure`
+checks the prefix set by a non-empty `--prefix`, or `/usr/local/nginx` if
+`--prefix` is omitted. It warns if `sbin/nginx` is executable or
+`conf/nginx.conf` is a regular file under that prefix.
+
+Before switching, check which binary and configuration are in use and update
+any systemd unit, init script, or log rotation configuration still pointing to
+the old paths. Retire the old installation after verifying the switch.
+
+To keep the previous layout, pass the old paths explicitly:
+
+```sh
+./configure --prefix=/usr/local/nginx \
+    --sbin-path=/usr/local/nginx/sbin/nginx \
+    --conf-path=/usr/local/nginx/conf/nginx.conf \
+    --pid-path=/usr/local/nginx/logs/nginx.pid
+```
 
 #### Linux Validation
 
-Both root source workflows were verified on AliOS 7.2 x86_64 with GCC 4.8.5 and
+Both source build workflows were verified on AliOS 7.2 x86_64 with GCC 4.8.5 and
 CMake 3.27.9. The basic build used system OpenSSL 1.0.2k; the full build used
 pinned Tongsuo 8.5.0, xquic v1.9.8, and LuaJIT, with the Perl dynamic module
 explicitly enabled. Both passed compilation, `DESTDIR` staging installation,
@@ -605,8 +676,8 @@ source tree to Tengine's `--with-openssl` for a second build.
 
 ### TLS Build Safety
 
-Packages and images share [build-deps.sh](build-deps.sh). The standard source build
-uses the helper workflow in [Full-feature source build](../../README.markdown#full-feature-source-build).
+Packages and images share [build-deps.sh](build-deps.sh) with the
+[source build for the release module set](#release-module-set).
 The Tongsuo options are:
 
 ```sh

@@ -21,9 +21,12 @@ Tengine 是一款高性能 Web 服务器和反向代理，最初由亚洲最大�
 Tengine 于 2011 年 11 月开源，由 Tengine 团队持续开发，核心成员来自淘宝、搜狗及其他互联网公司。Tengine 是一个社区项目，欢迎所有人[参与贡献](https://github.com/alibaba/tengine)。
 
 ## 功能特性
+
+功能是否可用取决于构建选项。官方软件包和镜像默认启用的模块见[构建指南](packages/build/README.md#功能集与第三方依赖)。
+
 * 继承 nginx-1.31.10 的全部功能，与 nginx 保持 100% 兼容。
 * 通过 Tengine 的 Kubernetes Ingress 控制器 [tengine-ingress](https://github.com/alibaba/tengine-ingress)，无需 reload 或重启 worker 进程即可动态配置 server、location 和 upstream。
-* 基于 [xquic](https://github.com/alibaba/xquic) 支持 HTTP/3（QUIC v1 和 draft-29），通过连接管理和多路复用降低延迟，提升不稳定网络下的抗丢包能力。
+* HTTP/3（QUIC v1 和 draft-29）由 [xquic](https://github.com/alibaba/xquic) 提供，不使用 nginx 原生 QUIC 实现。连接管理和多路复用有助于降低延迟，提升不稳定网络下的抗丢包能力。
 * 支持绕过内核的高速 UDP 传输。
 * 通过 [tengine-ingress](https://github.com/alibaba/tengine-ingress)，为不同 server name 动态配置不同的 TLS 协议。
 * 通过 [tengine-ingress](https://github.com/alibaba/tengine-ingress)，为不同 server 或 location 动态配置超时、SSL 重定向、CORS 和爬虫访问权限。
@@ -62,17 +65,11 @@ Tengine 于 2011 年 11 月开源，由 Tengine 团队持续开发，核心成�
 * 支持 predicate location，以及通过 `client_body_early_read` 有条件地提前读取请求体。
 * ……
 
-功能是否可用取决于构建选项。Tengine 使用 xquic 提供 HTTP/3，不使用 nginx 原生 QUIC
-实现。Control API、`ngx_http_json_module` 和 `ngx_http_tunnel_module` 需按需开启；
-打包辅助脚本中的 zstd 和 GeoIP 同样需按需开启。Control API 使用 `-L`，因为 Tengine
-的 `-l` 已用于列出指令。3.2.0 的功能、安全修复及升级行为变化见
-[CHANGES.cn](CHANGES.cn)（[English](CHANGES.te)）。
-
 ## 安装
 
 ### 容器镜像
 
-每次发布都会提供包含完整功能集的多架构（amd64 + arm64）镜像，内置 Tongsuo（NTLS）、xquic（QUIC/HTTP-3）和 Lua：
+官方多架构镜像（amd64 和 arm64）默认包含 Tongsuo（NTLS）、xquic（HTTP/3）和 Lua：
 
 ```bash
 docker pull ghcr.io/alibaba/tengine:latest  # Debian based
@@ -98,19 +95,10 @@ dnf install https://github.com/alibaba/tengine/releases/download/3.2.0/tengine-3
 这些软件包可与发行版自带的 nginx 共存，不会产生冲突。完整功能集、自行构建软件包及容器镜像的说明见[构建指南](packages/build/README.md)（[英文版](packages/build/README.en.md)）。
 
 ### 从源码构建
-下载[源码归档](https://tengine.taobao.org/download/tengine.tar.gz)，或从 [GitHub](https://github.com/alibaba/tengine) 获取最新源码。
 
-基本源码安装使用以下三个命令。默认情况下，`./configure` 启用 HTTP SSL 并检测系统
-OpenSSL 库，不会自动构建 Tongsuo、包含 `ngx_http_xquic_module`，或启用 HTTP/3 和 Lua。
-它需要编译器以及 OpenSSL、PCRE（PCRE2 或 PCRE1）和 zlib 的开发依赖。
-例如，在 Debian/Ubuntu 上执行：
-
-```bash
-sudo apt-get update
-sudo apt-get install build-essential libssl-dev libpcre2-dev zlib1g-dev
-```
-
-在源码根目录执行：
+下载[源码归档](https://tengine.taobao.org/download/tengine.tar.gz)，或从
+[GitHub](https://github.com/alibaba/tengine) 获取源码。安装 C 编译器、make，以及 OpenSSL、
+PCRE2（或 PCRE1）和 zlib 的开发包，然后在源码根目录运行：
 
 ```bash
 ./configure
@@ -118,108 +106,24 @@ make
 sudo make install
 ```
 
-默认安装目录为 `/usr/local/tengine`。可执行文件、配置和日志使用 Tengine 专属名称，与 `.rpm`/`.deb`/`.apk` 软件包和容器镜像的命名方式一致：
-
-| | 默认路径 |
-|---|---|
-| 二进制 | `/usr/local/tengine/sbin/tengine` |
-| 配置文件 | `/usr/local/tengine/conf/tengine.conf` |
-| PID 文件 | `/usr/local/tengine/logs/tengine.pid` |
-| 错误日志 | `/usr/local/tengine/logs/error.log` |
-| 访问日志 | `/usr/local/tengine/logs/access.log` |
-| 动态模块 | `/usr/local/tengine/modules` |
-
-使用 `--prefix` 指定安装目录，或使用 `--sbin-path`、`--conf-path`、`--pid-path`、`--error-log-path` 和 `--http-log-path` 分别设置对应路径。
-完整配置选项见 `./configure --help`。
-
-> **从 3.1.0 或更早版本升级。** 这些版本安装在 _/usr/local/nginx_，二进制为
-> `sbin/nginx`，配置为 `conf/nginx.conf`。由于 3.2.0 使用不同路径，`make install`
-> 不会覆盖旧安装；旧二进制仍保留在磁盘上并继续处理流量，运行时也仍显示旧版本，
-> 容易让人误以为“升级没有生效”。完成切换后，请停止并移除旧安装，同时更新仍指向
-> 旧路径的 systemd unit、初始化脚本或日志轮转配置。
-> `configure` 检测到 `/usr/local/nginx/sbin/nginx` 时会给出警告。
->
-> 如需保留旧布局，请显式传入旧路径：
->
-> ```bash
-> ./configure --prefix=/usr/local/nginx \
->     --sbin-path=/usr/local/nginx/sbin/nginx \
->     --conf-path=/usr/local/nginx/conf/nginx.conf \
->     --pid-path=/usr/local/nginx/logs/nginx.pid
-> ```
+默认安装目录为 `/usr/local/tengine`。基础构建使用系统 OpenSSL，不包含 NTLS、HTTP/3 或 Lua。
+依赖安装方法和路径选项见[基础源码构建指南](packages/build/README.md#basic-source-build)。
 
 #### 兼容性与升级说明
 
-升级后的核心在现代 TLS 库下默认使用 TLSv1.2/TLSv1.3，`proxy_http_version` 默认值为
-`1.1`。已移除的 `ssl on` 指令应改为 `listen ... ssl`；HTTP/2 server push 不再支持。
-`working_directory` 路径相对于 prefix 解析，并在解析配置时校验。
-软件包使用 Tengine 自身的 upstream keepalive 模块，不能直接套用 nginx 新增的
-隐式 upstream keepalive 行为。
+**从 3.1.0 或更早版本的源码安装升级时**，默认安装目录已从 `/usr/local/nginx` 改为
+`/usr/local/tengine`。`make install` 不会覆盖旧安装，旧二进制可能仍在处理流量。
+切换步骤和保留旧布局的方法见[旧版源码安装路径](packages/build/README.md#legacy-source-installation-paths)。
 
-XQUIC 监听端口必须显式配置证书和密钥，并确保 worker 用户可读；相对证书路径按配置
-文件目录解析。使用 Tongsuo 8.5.0 时，缺少所需 `keyUsage` 扩展的旧 NTLS 证书需要
-显式决定检查策略。`ssl_force_ntls` 只能配置在其服务的每个 SSL listen 地址的
-默认 server 中。服务端开关、SNI 行为及独立的代理侧 SSL_CONF 配置见
-[NTLS 指南](modules/ngx_tongsuo_ntls/README.md)。
+行为变更与安全修复见 [CHANGES.cn](CHANGES.cn)（[English](CHANGES.te)）。
+配置要求分别见 [XQUIC 证书指南](modules/ngx_http_xquic_module/README.md#证书配置必需)
+和 [NTLS 指南](modules/ngx_tongsuo_ntls/README.md)。
 
 #### 完整功能源码构建
 
-要在 Linux 上构建默认发布模块集，包括 Tongsuo/NTLS、xquic/HTTP-3、Lua 和 Perl
-动态模块，除上述基本开发依赖外，还需要 CMake >= 3.5、C++ 编译器、Perl 及其开发库和 curl。
-在 Debian/Ubuntu 上，额外执行
-`sudo apt-get install cmake perl libperl-dev curl ca-certificates`。
-RPM 系统可能将 Perl 核心模块拆分到不同软件包中：请安装 `perl(Time::Piece)`、
-`perl(IPC::Cmd)` 和 `perl(ExtUtils::Embed)` 的提供者，以及 `perl-devel`。
-仅有 Perl 解释器不足以构建 Tongsuo 8.5.0 或嵌入式 Perl 模块。
-
-在源码根目录使用共用的打包辅助脚本，源码路径不要包含空白字符，并为每次构建创建
-独立的依赖目录和对象目录：
-
-```bash
-perl -MTime::Piece -MIPC::Cmd -MExtUtils::Embed -e 1
-packages/build/fetch-deps.sh --outdir dist/deps
-build_dir=$(mktemp -d "$PWD/dist/tengine-tls.XXXXXX")
-objs_dir=$(mktemp -d "$PWD/objs-full.XXXXXX")
-packages/build/build-deps.sh --workdir "$build_dir" \
-    --libdir /usr/lib/tengine --env-relative-to "$PWD"
-. "$build_dir/deps-env.sh"
-export TENGINE_WITH_PERL=yes
-./configure $(sh packages/build/configure-args.sh) \
-    --builddir="$objs_dir" \
-    --with-cc-opt="-Wno-error" \
-    --with-ld-opt="$(sh packages/build/configure-args.sh --print-ld-opt)" \
-    --with-openssl-opt="$(sh packages/build/configure-args.sh --print-openssl-opt) ${TENGINE_DEP_CFLAGS:-}"
-make
-LD_LIBRARY_PATH="$TENGINE_XQUIC_LIB:$LUAJIT_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
-    "$objs_dir/nginx" -V
-```
-
-`objs_dir` 必须直接位于源码根目录下。Perl XS 构建使用固定相对路径，不支持将对象目录
-嵌套在 `dist` 中或放到源码树外。
-
-这里显式启用 Perl，是因为 `configure-args.sh` 默认将它设为 `no`，而发布配方和镜像
-builder 会启用它。默认镜像不携带 Perl 模块载荷；Perl 镜像变体和独立模块包提供这些文件。
-zstd 和 GeoIP 仍需按需开启。在基于 musl 的 Linux（Alpine）上，应像软件包配方一样，
-在 `./configure` 前设置 `export TENGINE_WITH_BACKTRACE=no`。
-
-`--with-cc-opt="-Wno-error"` 只作用于 Tengine。使用较新的编译器（例如 GCC 15 或
-Clang 21）时，在运行 `build-deps.sh` 前设置
-`export TENGINE_DEP_CFLAGS="-std=gnu17 -Wno-error"`，将兼容选项传给 Tongsuo 和 xquic。
-示例还通过 `--with-openssl-opt` 将这些选项传给 Tengine 的第二次 Tongsuo 构建；
-辅助脚本不会自动转发它们。
-
-此示例仅构建并检查二进制，使用系统软件包的 FHS 路径，而非上文的默认前缀布局。
-完整安装还需要部署 `staging` 中的私有库和 Lua 运行时、创建 `tengine` 账号，
-并准备运行时目录。安装时建议按[构建指南](packages/build/README.md)使用
-`build.sh auto` 构建原生软件包，再通过发行版的包管理器安装。
-
-依赖版本固定在 [deps.env](packages/build/deps.env) 中。xquic 使用 Tongsuo 的静态库，
-Tengine 则使用同一 Tongsuo 源码树构建自身的 TLS 库。两份 TLS 库必须使用相同版本，
-并保持一致的 `no-threads` 配置。辅助脚本使用
-`enable-ntls no-shared no-threads no-tests -fPIC` 构建供 xquic 使用的 Tongsuo，
-Tengine 的 TLS 构建同样使用 `no-threads`；手动构建依赖时也应保留这些选项。
-`--with-threads` 用于启用 Tengine 线程池，与 Tongsuo 的线程配置相互独立。
-详细说明见构建指南中的 [TLS Build Safety](packages/build/README.md#tls-build-safety)。
+[默认发布模块集构建指南](packages/build/README.md#release-module-set)说明如何在 Linux 上构建并验证
+包含 Tongsuo/NTLS、xquic/HTTP-3、Lua 和 Perl 动态模块的 Tengine。示例不执行安装；
+如需完整安装，请[从源码构建原生包](packages/build/README.md#本机构建)，再通过包管理器安装。
 
 ## 文档
 访问 [Tengine 官网](https://tengine.taobao.org/)和[文档](https://tengine.taobao.org/documentation.html)，获取更多信息。
