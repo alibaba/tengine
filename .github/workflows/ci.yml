@@ -2,9 +2,10 @@ name: test tengine
 
 on:
   push:
-    branches: [ master ]
+    branches: [ master, 'tengine-*-dev' ]
   pull_request:
-    branches: [ master ]
+    branches: [ master, 'tengine-*-dev' ]
+  workflow_dispatch:
 
 jobs:
   build-and-test:
@@ -32,6 +33,8 @@ jobs:
      # none depends on a built tengine -- and the xquic ones run even though
      # this job does not build the xquic module. Kept ahead of the build so a
      # failing build cannot mask them, and so they fail fast.
+     - name: TLS dependency build and cache regression unit tests
+       run: python3 packages/build/tests/test_tls_build.py
      - name: upstream check HTTP parser unit tests
        env:
          CC: ${{ matrix.compiler.CC }}

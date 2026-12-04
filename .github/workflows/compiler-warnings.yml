@@ -24,9 +24,9 @@ name: compiler warnings
 
 on:
   push:
-    branches: [ master ]
+    branches: [ master, 'tengine-*-dev' ]
   pull_request:
-    branches: [ master ]
+    branches: [ master, 'tengine-*-dev' ]
   schedule:
     # Weekly, Monday 03:17 UTC. Off the hour on purpose -- the top of the hour
     # is heavily oversubscribed on hosted runners and scheduled runs get delayed.
@@ -235,3 +235,22 @@ jobs:
            --with-openssl-opt="$(sh packages/build/configure-args.sh --print-openssl-opt) -std=gnu17"
          grep -m1 '^CFLAGS' objs/Makefile
          make -j"$(nproc)"
+     - name: test release TLS dependency builder
+       run: python3 packages/build/tests/test_tls_build.py
+     - name: test release HTTP/3 and HTTPS handshakes
+       run: |
+         python3 -m venv "${RUNNER_TEMP}/http3-client"
+         "${RUNNER_TEMP}/http3-client/bin/pip" install aioquic==1.2.0
+         # Use the uninstalled binary and build-tree libraries, not /usr/sbin.
+         . dist/deps-build/deps-env.sh
+         export LD_LIBRARY_PATH="$TENGINE_XQUIC_LIB:$LUAJIT_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+         # Pure Lua modules are staged, not installed at TENGINE_LUALIB_DIR.
+         lualib="$PWD/dist/deps-build/staging$TENGINE_LUALIB_DIR"
+         test -f "$lualib/resty/core.lua"
+         test -f "$lualib/resty/lrucache.lua"
+         "${RUNNER_TEMP}/http3-client/bin/python" \
+           modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes_unit.py
+         "${RUNNER_TEMP}/http3-client/bin/python" \
+           modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes.py \
+           --binary "$PWD/objs/nginx" \
+           --lua-package-path "$lualib/?.lua;$lualib/?/init.lua;;"

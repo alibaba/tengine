@@ -220,4 +220,11 @@ if [ "$VARIANT" = perl ]; then
     esac
 fi
 
+# A banner and -t do not enter tls_construct_cert_verify. Exercise fresh
+# HTTP/3 handshakes and TCP TLS on all reuseport workers before accepting
+# the image. The aioquic client runs outside the image's private TLS copy.
+"${HTTP3_PYTHON:-python3}" \
+    "$SELF_DIR/../../modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes.py" \
+    --image "$IMAGE"
+
 echo "all checks passed for $IMAGE (variant: $VARIANT)"

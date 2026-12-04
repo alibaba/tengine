@@ -3,7 +3,11 @@ name: docker image
 # Builds the Debian and Alpine images for amd64 + arm64 and publishes them as
 # multi-arch tags on ghcr.io. Tag pushes publish; a manual run only builds and
 # verifies unless "push" is ticked, so the Dockerfiles can be exercised without
-# touching the registry.
+# touching the registry. The RELEASE_DRAFT repository variable holds back the
+# registry even on a tag push: the images are still built and verified locally,
+# but nothing is pushed until the variable is cleared and this workflow is
+# dispatched on the tag with "push" ticked. GHCR has no draft state, so this is
+# the only way to review a release before its images go live.
 #
 # The published tag set follows the nginx official images -- version, minor and
 # major series, a floating alias and a distro-suffixed variant of each, times
@@ -57,6 +61,7 @@ jobs:
         id: calc
         env:
           DISPATCH_PUSH: ${{ inputs.push }}
+          RELEASE_DRAFT: ${{ vars.RELEASE_DRAFT }}
         run: |
           set -eu
 
@@ -70,6 +75,12 @@ jobs:
               # (tengine-2.2.2 -> 2.2.2), which is stripped when present.
               version=${GITHUB_REF_NAME#tengine-}
               push=true
+              # A draft release must not leak its images either: fall back to
+              # the build-only path, which still runs the full handshake
+              # verification against the locally loaded images.
+              if [ "${RELEASE_DRAFT:-}" = true ]; then
+                  push=false
+              fi
               # A pre-release must never become what "docker pull tengine" gets.
               case "$(printf '%s' "$version" | tr '[:upper:]' '[:lower:]')" in
                   *-rc*|*rc[0-9]*|*-beta*|*-alpha*|*-pre*) latest=false ;;
@@ -156,6 +167,20 @@ jobs:
       # file name carries the variant AND the arch because the manifest job
       # downloads with merge-multiple, which flattens every artifact into one
       # directory -- same-named files would overwrite each other.
+      - name: install independent HTTP/3 regression client
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/http3-client"
+          "${RUNNER_TEMP}/http3-client/bin/pip" install aioquic==1.2.0
+
+      # Fail before manifest moves any user-facing release or rolling tag.
+      - name: verify pushed digests before tagging
+        if: needs.meta.outputs.push == 'true'
+        env:
+          HTTP3_PYTHON: ${{ runner.temp }}/http3-client/bin/python
+        run: |
+          ./.github/scripts/verify-image.sh "${{ needs.meta.outputs.image }}@${{ steps.push.outputs.digest }}"
+          ./.github/scripts/verify-image.sh "${{ needs.meta.outputs.image }}@${{ steps.push_perl.outputs.digest }}" --variant perl
+
       - name: record digests
         if: needs.meta.outputs.push == 'true'
         run: |
@@ -201,6 +226,8 @@ jobs:
 
       - name: verify the local images
         if: needs.meta.outputs.push != 'true'
+        env:
+          HTTP3_PYTHON: ${{ runner.temp }}/http3-client/bin/python
         run: |
           ./.github/scripts/verify-image.sh tengine-local:test
           ./.github/scripts/verify-image.sh tengine-local:test-perl --variant perl
@@ -297,8 +324,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: install independent HTTP/3 regression client
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/http3-client"
+          "${RUNNER_TEMP}/http3-client/bin/pip" install aioquic==1.2.0
+
       - name: pull and verify
         env:
+          HTTP3_PYTHON: ${{ runner.temp }}/http3-client/bin/python
           IMAGE: ${{ needs.meta.outputs.image }}
           VERSION: ${{ needs.meta.outputs.version }}
           VARIANT: ${{ matrix.variant }}

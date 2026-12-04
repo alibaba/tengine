@@ -207,6 +207,13 @@ if [ "$WITH_TONGSUO" = yes ]; then
     unpack tongsuo
     tongsuo_src=$UNPACKED
 
+    # Reject pre-fix caches rather than silently shipping a threaded TLS copy.
+    # A cleaned tree still belongs to the libxquic.so built from its archives.
+    if { [ -f "$tongsuo_src/libssl.a" ] || [ -f "$tongsuo_src/.tengine-cleaned" ]; } \
+        && [ ! -f "$tongsuo_src/.tengine-no-threads" ]; then
+        die "Tongsuo cache predates the no-threads fix; use a fresh --workdir"
+    fi
+
     if [ ! -f "$tongsuo_src/libssl.a" ] && [ ! -f "$tongsuo_src/.tengine-cleaned" ]; then
         info "building Tongsuo (static, NTLS enabled)"
         # -fPIC is explicit: the archives get linked into libxquic.so, and a
@@ -217,10 +224,15 @@ if [ "$WITH_TONGSUO" = yes ]; then
         # rebuilds this tree from scratch anyway. Building apps/ and test/ would
         # add a large amount of compile time -- painful with an el7-era gcc --
         # and one more chance to fail on code the package never ships.
+        # Tengine's auto/lib/openssl/make adds no-threads. Certificate callbacks
+        # pass its EVP_PKEY/X509 objects into xquic's private static TLS copy,
+        # so both copies must use the same lock ABI. A threaded reader treats
+        # the no-threads four-byte sentinel as pthread_rwlock_t and can hang.
         # shellcheck disable=SC2086  # deliberate word splitting of the flags
         ( cd "$tongsuo_src" && ./config --prefix=/usr/local/tongsuo \
-            enable-ntls no-shared no-tests -fPIC $TENGINE_DEP_CFLAGS \
+            enable-ntls no-shared no-threads no-tests -fPIC $TENGINE_DEP_CFLAGS \
             && make -j"$JOBS" build_libs )
+        : > "$tongsuo_src/.tengine-no-threads"
     fi
 
     emit "export TENGINE_TONGSUO_SRC=$(env_path "$tongsuo_src")"
@@ -238,6 +250,11 @@ if [ "$WITH_XQUIC" = yes ]; then
 
     unpack xquic
     xquic_src=$UNPACKED
+
+    if [ -f "$xquic_src/build/libxquic.so" ] \
+        && [ ! -f "$xquic_src/build/.tengine-no-threads" ]; then
+        die "xquic cache predates the no-threads fix; use a fresh --workdir"
+    fi
 
     if [ ! -f "$xquic_src/build/libxquic.so" ]; then
         info "building xquic against Tongsuo"
@@ -272,6 +289,7 @@ if [ "$WITH_XQUIC" = yes ]; then
             -DSSL_INC_PATH="$tongsuo_src/include" \
             -DSSL_LIB_PATH="$tongsuo_src/libssl.a;$tongsuo_src/libcrypto.a" \
           && make -j"$JOBS" xquic )
+        : > "$xquic_src/build/.tengine-no-threads"
     fi
 
     cp -a "$xquic_src/build/libxquic.so" "$STAGING$LIBDIR/"

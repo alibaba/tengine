@@ -13,6 +13,7 @@
 #
 #     packages/build/build.sh docker el9
 #     packages/build/build.sh docker all     # every target listed below
+#     packages/build/build.sh --print-matrix # shared CI build/install matrix
 #
 # Container targets: el7 el8 el9 el10 fedora anolis8 anolis23 openeuler2203
 #                    openeuler2403 sles15 sles16 debian11 debian12 debian13
@@ -106,6 +107,32 @@ docker_image() {
         *)          return 1 ;;
     esac
 }
+
+# Generate both CI matrices from the same targets and image mapping used by
+# local builds. Adding a release target must also add its installed TLS test.
+print_matrix() {
+    printf '{"include":['
+    sep=""
+    for arch in x86_64 aarch64; do
+        for target in $ALL_TARGETS; do
+            spec=$(docker_image "$target") || die "unknown matrix target: $target"
+            image=${spec%|*}
+            kind=${spec#*|}
+            [ "$kind" != sles ] || kind=rpm
+            printf '%s{"arch":"%s","target":"%s","image":"%s","kind":"%s"}' \
+                "$sep" "$arch" "$target" "$image" "$kind"
+            sep=,
+        done
+    done
+    printf ']}\n'
+}
+
+# This read-only action needs neither a package toolchain nor an output tree.
+if [ "${1:-}" = --print-matrix ]; then
+    [ $# -eq 1 ] || die "--print-matrix takes no arguments"
+    print_matrix
+    exit 0
+fi
 
 # ---------------------------------------------------------------- arg parsing
 
