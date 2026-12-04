@@ -473,32 +473,25 @@ xquic（用 Tongsuo 的静态库）→ `make clean` 后把 Tongsuo 源码树交�
 
 ### TLS Build Safety
 
-所有 RPM（含本机 Fedora、Alibaba Cloud Linux 与 RHEL/SUSE 派生系统）、deb、apk
-及两个 Dockerfile 的默认/Perl 变体均调用同一个 `build-deps.sh`。修复前缺少
-`no-threads` 的配方会让 `libxquic.so` 内嵌线程版 Tongsuo，而 Tengine 的
-`auto/lib/openssl/make` 以 `no-threads` 二次构建 TLS 库。证书回调跨库传递
-`EVP_PKEY`、`X509` 等对象，线程锁 ABI 不一致可能使 HTTP/3 握手卡死，并阻塞同一
-worker 的 HTTPS；风险不限于 Debian，也不能靠 `tengine -V` 或 `tengine -t` 排除。
-
-当前配方统一使用上表的选项。`--with-threads` 是 Tengine 的线程池开关，不等于
-Tongsuo 的线程配置，不需要关闭。手动构建 xquic 时也必须使用同版本、相同配置的
-TLS 静态库；不能把系统 OpenSSL 或旧 `libxquic.so` 混入这套静态 Tongsuo 构建。
-
-从修复前构建升级时，使用全新 `--workdir` 与 `--staging`。脚本会拒绝没有
-`.tengine-no-threads` 标记的旧 TLS/xquic 缓存；不要手工补标记。依赖源码 tarball
-经 sha256 校验后可以复用，已编译的库和旧镜像不能靠文档修改自动修复。必须重新构建、
-替换二进制与 `libxquic.so`，并完整重启所有 master/worker；仅 reload 不足以替换旧进程
-映射的库。Dockerfile 的 `COPY . .` 会让脚本改动使 builder 缓存失效；排查旧镜像时
-可用 `docker build --no-cache` 强制重建。
-
-构建回归测试在日常源码 CI 中执行：
+包与镜像共用 [build-deps.sh](build-deps.sh) 构建依赖。标准源码构建使用
+[Full-feature source build](../../README.markdown#full-feature-source-build)
+中的辅助脚本流程，Tongsuo 的编译选项为：
 
 ```sh
-python3 packages/build/tests/test_tls_build.py
+./config enable-ntls no-shared no-threads no-tests -fPIC
+make -j4 build_libs
 ```
 
-完整装包与镜像验收只在对应的 tag 或手动 workflow 运行时执行；接入测试不代表已有
-Release 附件或注册表标签已经被重新发布。
+手动构建时，在 Tongsuo 源码目录中执行以上命令，用生成的 `libssl.a` 与
+`libcrypto.a` 编译 xquic；完成后执行 `make clean`，再将同一 Tongsuo 源码树通过
+`--with-openssl` 交给 Tengine 二次构建，并使用
+`--with-openssl-opt="--api=1.1.1 enable-ntls no-tests"`。Tengine 与 xquic 必须使用
+同版本、相同线程配置的 TLS 库。
+
+供 xquic 使用的 Tongsuo **不能省略 `no-threads`**：Tengine 的
+`auto/lib/openssl/make` 使用 `no-threads` 构建自身 TLS 库，线程锁 ABI 不一致可能
+导致 **HTTP/3 握手卡死，并阻塞同一 worker 的 HTTPS**。
+`--with-threads` 是 Tengine 的线程池开关，与 Tongsuo 的线程配置无关，无需关闭。
 
 ### 包内布局
 
