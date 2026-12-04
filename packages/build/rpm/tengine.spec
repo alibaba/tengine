@@ -194,6 +194,8 @@ Requires:       logrotate
 %{?systemd_requires}
 
 Provides:       webserver
+Provides:       user(%{tengine_user})
+Provides:       group(%{tengine_group})
 
 %description
 Tengine is a web server originated by Taobao. It is based on the nginx HTTP
@@ -209,6 +211,8 @@ installed on the same host.
 %package module-perl
 Summary:        Perl module for Tengine
 Requires:       %{name} = %{version}-%{release}
+# nginx.pm imports this pragma, which can be packaged separately from libperl.
+Requires:       perl(constant)
 
 %description module-perl
 ngx_http_perl_module for Tengine, providing the perl, perl_set and
