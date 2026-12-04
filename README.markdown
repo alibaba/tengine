@@ -27,7 +27,7 @@ Feature availability depends on build options. See the [build guide](packages/bu
 
 * All features of nginx-1.31.10 are inherited, i.e., it is 100% compatible with nginx.
 * Dynamically configure the servers, locations and upstreams without reloading or restarting worker processes with [tengine-ingress](https://github.com/alibaba/tengine-ingress), the Kubernetes Ingress controller for Tengine.
-* HTTP/3 support (QUIC v1 and draft-29) uses [xquic](https://github.com/alibaba/xquic), not nginx's native QUIC stack. Connection management and multiplexing help reduce latency and improve resilience to packet loss on unstable networks.
+* HTTP/3 support (QUIC v1 and draft-29) is provided by [xquic](https://github.com/alibaba/xquic). Connection management and multiplexing help reduce latency and improve resilience to packet loss on unstable networks.
 * High-speed UDP transmission with kernel-bypass.
 * Dynamically configure different TLS protocols for different server names with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
 * Dynamically configure timeout settings, SSL redirects, CORS and whether robots are allowed at the server and location levels with [tengine-ingress](https://github.com/alibaba/tengine-ingress).
