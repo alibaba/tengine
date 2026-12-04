@@ -1,8 +1,4 @@
-Changes with Tengine 3.2.0                                         04 Dec 2026
-
-    The date above is the tag date, not a confirmed public release date.
-    Historical headings retain version-record dates; website announcements
-    and GitHub publication timestamps may differ.
+Changes with Tengine 3.2.0                                         05 Dec 2026
 
     *) Security: fixed CVE-2026-132779, excessive CPU usage caused by
        repeated posting of write events when the write chain made no
