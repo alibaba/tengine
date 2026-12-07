@@ -3,6 +3,8 @@
 # Copyright (C) Nginx, Inc.
 
 
+ngx_makefile=
+
 case "$NGX_CC_NAME" in
 
     msvc)
@@ -24,8 +26,11 @@ case "$NGX_CC_NAME" in
         ngx_zlib=`echo \-DZLIB=\"$ZLIB\" | sed -e "s/\//$ngx_regex_dirsep/g"`
     ;;
 
-    *)
-        ngx_makefile=
+    gcc | clang | icc)
+        # Older zlib releases only enable PIC for shared library objects.
+        if [ -n "$ngx_pic_opt" ]; then
+            ZLIB_OPT="$ngx_pic_opt $ZLIB_OPT"
+        fi
     ;;
 
 esac
