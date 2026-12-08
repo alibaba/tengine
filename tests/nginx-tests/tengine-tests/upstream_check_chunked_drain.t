@@ -47,10 +47,10 @@ use Test::Nginx;
 select STDERR; $| = 1;
 select STDOUT; $| = 1;
 
-# how long a peer waits between the two writes of a split body: long enough
-# that the check is over and the discard handler owns the connection, short
-# enough that the tail still arrives before the next check
-my $split_delay = 0.4;
+# Send the tail on the idle connection, leaving most of the probe interval
+# for the discard handler to drain it before the next reuse decision.
+my $check_interval = 1000;  # milliseconds
+my $split_delay = ($check_interval / 1000) / 4;  # seconds
 
 my $head = "HTTP/1.1 200 OK\r\n";
 my $chunked = "Transfer-Encoding: chunked\r\n\r\n";
@@ -88,7 +88,7 @@ for my $name (sort keys %peers) {
 	$upstreams .= <<EOF;
     upstream $name {
         server 127.0.0.1:%%PORT_$peers{$name}[0]%%;
-        check interval=300 rise=1 fall=1 timeout=1000 type=http;
+        check interval=$check_interval rise=1 fall=1 timeout=1000 type=http;
         check_keepalive_requests 100;
         check_http_send "GET / HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: keep-alive\\r\\n\\r\\n";
         check_http_expect_alive http_2xx;
@@ -139,15 +139,21 @@ $t->waitforsocket('127.0.0.1:' . port($peers{$_}[0])) for sort keys %peers;
 
 ###############################################################################
 
-# The first check of a peer fires after a random delay of up to one second;
-# allow for that plus several intervals, enough for a reused connection to
-# carry more than one request.
-select undef, undef, undef, 4;
+# A single probe cannot distinguish a rejected connection from one that
+# has not had a chance to be reused. Wait for two checks on every peer.
+my @controls = qw/good_chunked split_good/;
+my $deadline = time() + 10;
+my %status;
 
-my %status = get_status();
+while (time() < $deadline) {
+	%status = get_status(2);
+	last if keys(%status) == keys(%peers)
+		&& !grep { max_requests(port($peers{$_}[0])) < 2 } @controls;
+	select undef, undef, undef, 0.1;
+}
 
 is(scalar keys %status, scalar keys %peers,
-	'status page answered while hostile bodies were being drained');
+	'status page reports at least two successful checks for every peer');
 
 for my $name (qw/size_no_lf data_no_crlf reported_filler split_bad_tail/) {
 	is($status{$name}, 'up', "$name: peer up");
@@ -155,7 +161,7 @@ for my $name (qw/size_no_lf data_no_crlf reported_filler split_bad_tail/) {
 		"$name: connection not reused");
 }
 
-for my $name (qw/good_chunked split_good/) {
+for my $name (@controls) {
 	is($status{$name}, 'up', "$name: peer up");
 	cmp_ok(max_requests(port($peers{$name}[0])), '>', 1,
 		"$name: connection reused");
@@ -180,6 +186,7 @@ is(scalar keys %later, scalar keys %peers,
 
 # CSV columns: index,upstream,name,status,rise,fall,type,port,protocol
 sub get_status {
+	my ($min_rise) = @_;
 	my %status;
 
 	my $r = http_get('/status?format=csv');
@@ -190,6 +197,7 @@ sub get_status {
 	for my $line (split /\n/, $r) {
 		my @f = split /,/, $line;
 		next unless @f >= 9;
+		next if defined $min_rise && $f[4] < $min_rise;
 		$status{$f[1]} = $f[3];
 	}
 
