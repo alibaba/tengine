@@ -28,7 +28,8 @@ HTTP/3 集成测试验证的组合。未列出的组合不承诺兼容。
 | Tengine 版本 | 关&#8288;键&nbsp;XQUIC&nbsp;API&nbsp;兼&#8288;容&#8288;范&#8288;围 | 推&#8288;荐&#8288;并&#8288;验&#8288;证&#8288;的&nbsp;XQUIC&nbsp;版&#8288;本 | 说明 |
 | --- | --- | --- | --- |
 | 3.1.0 | v1.8.0 之前 | v1.6.0 | 使用不带 `xqc_engine_t` 参数的旧式 CID 和连接设置 API；不兼容 v1.8.0 及后续版本。 |
-| 3.2.0 及 master | v1.8.0 至 v1.9.8 | v1.9.8 | 使用 engine-scoped CID 和连接设置 API；v1.9.8 是当前打包和 CI 基线。 |
+| 3.2.0 | v1.8.0 至 v1.9.8 | v1.9.8 | 使用与引擎关联的 CID 和连接设置接口。 |
+| Development | v1.8.0 至 v1.9.9 | v1.9.9 | [`deps.env`](../../packages/build/deps.env) |
 
 XQUIC v1.8.0 将 `xqc_scid_str`、`xqc_dcid_str` 和
 `xqc_server_set_conn_settings` 等接口改为接收 `xqc_engine_t`，这是两代
@@ -40,9 +41,9 @@ API 的兼容边界。使用发布包时应优先选择表中的推荐组合；A
 wget -c "https://github.com/Tongsuo-Project/Tongsuo/archive/refs/tags/8.5.0.tar.gz"
 tar -xf 8.5.0.tar.gz
 
-# 下载与当前 Tengine API 兼容并经过验证的 xquic 1.9.8
-wget -c "https://github.com/alibaba/xquic/archive/refs/tags/v1.9.8.tar.gz"
-tar -xf v1.9.8.tar.gz
+# 下载与当前 Tengine API 兼容并经过验证的 xquic 1.9.9
+wget -c "https://github.com/alibaba/xquic/archive/refs/tags/v1.9.9.tar.gz"
+tar -xf v1.9.9.tar.gz
 
 # 下载 Tengine 3.0.0 以上版本，示例从 master 获取最新版本，也可下载指定版本
 git clone git@github.com:alibaba/tengine.git
@@ -59,10 +60,10 @@ export SSL_LIB_PATH_STR="${PWD}/libssl.a;${PWD}/libcrypto.a"
 cd ../
 
 # 基于上述静态库编译 xquic
-cd xquic-1.9.8/
+cd xquic-1.9.9/
 mkdir -p build; cd build
 # 追加 -DXQC_ENABLE_TESTING=1 可一并编出 test_client，用于后文的连通性验证
-cmake -G "Unix Makefiles" -DXQC_SUPPORT_SENDMMSG_BUILD=1 -DXQC_ENABLE_BBR2=1 -DXQC_ENABLE_RENO=1 -DSSL_TYPE="${SSL_TYPE_STR}" -DSSL_PATH="${SSL_PATH_STR}" -DSSL_INC_PATH="${SSL_INC_PATH_STR}" -DSSL_LIB_PATH="${SSL_LIB_PATH_STR}" ..
+cmake -G "Unix Makefiles" -DCMAKE_C_FLAGS="-Wno-deprecated-declarations" -DXQC_SUPPORT_SENDMMSG_BUILD=1 -DXQC_ENABLE_BBR2=1 -DXQC_ENABLE_RENO=1 -DSSL_TYPE="${SSL_TYPE_STR}" -DSSL_PATH="${SSL_PATH_STR}" -DSSL_INC_PATH="${SSL_INC_PATH_STR}" -DSSL_LIB_PATH="${SSL_LIB_PATH_STR}" ..
 make
 # Tengine 会用自己的选项重新编译 Tongsuo，不要复用 xquic 的编译产物
 make -C ../../Tongsuo-8.5.0 clean
@@ -75,8 +76,8 @@ cd tengine
 ./configure \
   --prefix=/usr/local/tengine \
   --sbin-path=sbin/tengine \
-  --with-xquic-inc="../xquic-1.9.8/include" \
-  --with-xquic-lib="../xquic-1.9.8/build" \
+  --with-xquic-inc="../xquic-1.9.9/include" \
+  --with-xquic-lib="../xquic-1.9.9/build" \
   --with-http_v2_module \
   --without-http_rewrite_module \
   --add-module=modules/ngx_http_xquic_module \
@@ -237,7 +238,7 @@ http {
 启动后 tengine 监听 2443 UDP 端口，此端口可以接收 HTTP3 请求，可以通过编译 xquic 自带的 `test_client` 测试（cmake 编译 xquic 时需要带 `-DXQC_ENABLE_TESTING=1` 参数）
 
 ```shell
-./test_client -a 127.0.0.1 -p 2443 -u https://domain/
+../xquic-1.9.9/build/tests/test_client -a 127.0.0.1 -p 2443 -u https://domain/
 ```
 
 更为详细的指令可参考官网文档 [XQUIC模块](https://tengine.taobao.org/document_cn/xquic_cn.html)

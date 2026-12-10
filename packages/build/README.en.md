@@ -661,7 +661,7 @@ All versions are pinned in [deps.env](deps.env). Update the pins there and run
 | Dependency | Version | Notes |
 |---|---|---|
 | Tongsuo | `8.5.0` | OpenSSL 3.5.4 baseline; `enable-ntls no-shared no-threads no-tests -fPIC` |
-| xquic | `v1.9.8` | CMake `-DSSL_TYPE=babassl`; requires CMake ≥ 3.5 |
+| xquic | `v1.9.9` | CMake `-DSSL_TYPE=babassl`; requires CMake ≥ 3.5 |
 | luajit2 | `v2.1-20260724` | OpenResty fork; `CFLAGS=-fPIC` |
 | lua-resty-core | `v0.1.32` | **Required**; Tengine cannot start without it |
 | lua-resty-lrucache | `v0.15` | Dependency of resty.core |

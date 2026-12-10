@@ -24,7 +24,7 @@ Tengine 于 2011 年 11 月开源，由 Tengine 团队持续开发，核心成�
 
 功能是否可用取决于构建选项。官方软件包和镜像默认启用的模块见[构建指南](packages/build/README.md#功能集与第三方依赖)。
 
-* 继承 nginx-1.31.10 的全部功能，与 nginx 保持 100% 兼容。
+* 继承 nginx-1.31.11 的全部功能，与 nginx 保持 100% 兼容。
 * 通过 Tengine 的 Kubernetes Ingress 控制器 [tengine-ingress](https://github.com/alibaba/tengine-ingress)，无需 reload 或重启 worker 进程即可动态配置 server、location 和 upstream。
 * HTTP/3（QUIC v1 和 draft-29）由 [xquic](https://github.com/alibaba/xquic) 提供。连接管理和多路复用有助于降低延迟，提升不稳定网络下的抗丢包能力。
 * 支持绕过内核的高速 UDP 传输。

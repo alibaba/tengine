@@ -46,7 +46,8 @@ ngx_get_full_name(ngx_pool_t *pool, ngx_str_t *prefix, ngx_str_t *name)
     }
 
     p = ngx_cpymem(n, prefix->data, len);
-    ngx_cpystrn(p, name->data, name->len + 1);
+    p = ngx_cpymem(p, name->data, name->len);
+    *p = '\0';
 
     name->len += len;
     name->data = n;
@@ -60,6 +61,10 @@ ngx_test_full_name(ngx_str_t *name)
 {
 #if (NGX_WIN32)
     u_char  c0, c1;
+
+    if (name->len == 0) {
+        return NGX_DECLINED;
+    }
 
     c0 = name->data[0];
 
@@ -95,7 +100,7 @@ ngx_test_full_name(ngx_str_t *name)
 
 #else
 
-    if (name->data[0] == '/') {
+    if (name->len > 0 && name->data[0] == '/') {
         return NGX_OK;
     }
 

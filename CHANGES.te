@@ -1,3 +1,19 @@
+Changes with Tengine (unreleased)
+
+    *) Security: 合入 nginx 1.31.11 对 CVE-2026-137663、CVE-2026-141128、
+       CVE-2026-141132、CVE-2026-141133 和 CVE-2026-141138 的修复。
+       CVE-2026-141135 属于 nginx 原生 HTTP/3 实现，不是本次移植的修复。
+
+    *) Change: 内核基线升级至 nginx 1.31.11，保留 Tengine 自定义模块。
+       HTTP/3 继续由 XQUIC 提供，不引入 nginx 原生 QUIC 协议栈。
+
+    *) Change: 软件包和 CI 的 XQUIC 基线升级至 v1.9.9，模块继续使用同一代
+       公开的 CID 和连接设置接口。
+
+    *) Bugfix: 同步空变量 root、HTTP/2 流控、DNS 名称长度、TLS 握手变量及
+       邮件代理 Auth-Wait 期间的 worker_shutdown_timeout 修复。
+
+
 Changes with Tengine 3.2.0                                         05 Dec 2026
 
     *) Security: fixed CVE-2026-132779, excessive CPU usage caused by

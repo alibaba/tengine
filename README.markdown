@@ -25,7 +25,7 @@ Tengine has been an open-source project since November 2011. It is being activel
 
 Feature availability depends on build options. See the [build guide](packages/build/README.en.md#feature-set-and-third-party-dependencies) for the default modules in official packages and images.
 
-* All features of nginx-1.31.10 are inherited, i.e., it is 100% compatible with nginx.
+* All features of nginx-1.31.11 are inherited, i.e., it is 100% compatible with nginx.
 * Dynamically configure the servers, locations and upstreams without reloading or restarting worker processes with [tengine-ingress](https://github.com/alibaba/tengine-ingress), the Kubernetes Ingress controller for Tengine.
 * HTTP/3 support (QUIC v1 and draft-29) is provided by [xquic](https://github.com/alibaba/xquic). Connection management and multiplexing help reduce latency and improve resilience to packet loss on unstable networks.
 * High-speed UDP transmission with kernel-bypass.

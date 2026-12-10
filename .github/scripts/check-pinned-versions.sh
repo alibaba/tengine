@@ -23,7 +23,7 @@
 # configure records verbatim in its argument list:
 #
 #     --with-openssl=../deps-build/Tongsuo-8.5.0
-#     --with-xquic-inc=../deps-build/xquic-1.9.8/include
+#     --with-xquic-inc=../deps-build/xquic-1.9.9/include
 #
 # Those names are field 3 of each deps.env entry, so the check follows a version
 # bump with no edit here. It is the last link of a chain that starts at the

@@ -143,8 +143,14 @@ like(http_post_body('/less', 'x' x 11, 8080), qr/ 413 /,
 	'location limit applies not server');
 like(http_post_body('/more', 'x' x 300, 8080), qr/ 413 /,
 	'server limit applies not location');
-like(http_post_body('/', '0123456789' x 100000, 8082), qr/ 204 /,
-	'big body and small buffer size');
+like(http(
+	"POST / HTTP/1.0" . CRLF
+	. "Host: localhost" . CRLF
+	. "Content-Length: 1000" . CRLF . CRLF,
+	PeerAddr => '127.0.0.1:' . port(8082),
+	sleep => 0.1,
+	body => '0123456789' x 100
+), qr/ 204 .*X-Body-File/s, 'delayed body and small buffer size');
 
 like(http_post_chunked('/', '0123456789', 8080), qr/body:0123456789/,
 	'chunked body early read');

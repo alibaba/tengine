@@ -590,7 +590,7 @@ zstd、GeoIP 为可选模块，不属于默认发布模块集。
 | 依赖 | 版本 | 说明 |
 |---|---|---|
 | Tongsuo | `8.5.0` | OpenSSL 3.5.4 基线；`enable-ntls no-shared no-threads no-tests -fPIC` |
-| xquic | `v1.9.8` | cmake `-DSSL_TYPE=babassl`，需 CMake ≥ 3.5 |
+| xquic | `v1.9.9` | cmake `-DSSL_TYPE=babassl`，需 CMake ≥ 3.5 |
 | luajit2 | `v2.1-20260724` | openresty fork，`CFLAGS=-fPIC` |
 | lua-resty-core | `v0.1.32` | **必需**，缺它 tengine 直接起不来 |
 | lua-resty-lrucache | `v0.15` | resty.core 依赖 |
