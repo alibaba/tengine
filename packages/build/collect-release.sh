@@ -28,7 +28,7 @@
 #     Alpine release they were built on, so every alpine target and architecture
 #     would produce the same name. Both are appended here, which is what lets the
 #     release ship one apk per Alpine version.
-#   * deb versions carry the distro codename after a tilde (3.2.0-<ts>~bookworm),
+#   * deb versions carry the distro codename after a tilde (3.2.1-<ts>~bookworm),
 #     but GitHub rewrites "~" to "." in release asset names. The tilde spelling
 #     is therefore renamed away here, before the checksums are taken -- see the
 #     comment at the rename itself for why the package's own version is left

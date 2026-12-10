@@ -80,7 +80,7 @@ docker run --rm -p 8080:80 ghcr.io/alibaba/tengine:latest
 ```
 
 The rolling aliases `latest` and `alpine` are updated only when final images
-are published. Use `3.2.0` / `3.2.0-alpine` to pin a published final release,
+are published. Use `3.2.1` / `3.2.1-alpine` to pin a published final release,
 or the explicit RC tag for a release candidate. A draft verification build
 does not publish images or move rolling aliases.
 
@@ -91,7 +91,7 @@ The server runs as `/usr/sbin/tengine` with `/etc/tengine/tengine.conf`; drop yo
 Every release ships `.rpm`, `.deb` and `.apk` packages for the mainstream distributions (RHEL/Rocky/Alma/Anolis/openEuler/SLES, Debian/Ubuntu, Alpine) on both x86_64 and aarch64, attached to the [release page](https://github.com/alibaba/tengine/releases):
 
 ```bash
-dnf install https://github.com/alibaba/tengine/releases/download/3.2.0/tengine-3.2.0-<ts>.el9.x86_64.rpm
+dnf install https://github.com/alibaba/tengine/releases/download/3.2.1/tengine-3.2.1-<ts>.el9.x86_64.rpm
 ```
 
 These packages install alongside a distribution nginx without conflicting. See the [packaging guide](packages/build/README.en.md) ([中文](packages/build/README.md)) for the exact feature set, how to build them yourself, and how the container images are produced.

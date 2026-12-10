@@ -9,8 +9,8 @@
 # suffix injected by build.sh so every build is uniquely versioned.
 #
 pkgname=tengine
-_upstream_ver=3.2.0
-pkgver=3.2.0
+_upstream_ver=3.2.1
+pkgver=3.2.1
 pkgrel=0
 pkgdesc="Tengine HTTP and reverse proxy server with Tongsuo, xquic and Lua"
 url="https://tengine.taobao.org/"

@@ -78,8 +78,8 @@ docker pull ghcr.io/alibaba/tengine:alpine  # Alpine based, smaller
 docker run --rm -p 8080:80 ghcr.io/alibaba/tengine:latest
 ```
 
-滚动别名 `latest` 和 `alpine` 仅在正式镜像发布时更新。使用 `3.2.0` /
-`3.2.0-alpine` 固定已发布的正式版本，或使用明确的 RC 标签获取候选版本。
+滚动别名 `latest` 和 `alpine` 仅在正式镜像发布时更新。使用 `3.2.1` /
+`3.2.1-alpine` 固定已发布的正式版本，或使用明确的 RC 标签获取候选版本。
 草稿验证构建不会发布镜像或移动滚动别名。
 
 服务器二进制为 `/usr/sbin/tengine`，主配置为 `/etc/tengine/tengine.conf`；可将自定义 server 配置放入 `/etc/tengine/conf.d/`。
@@ -89,7 +89,7 @@ docker run --rm -p 8080:80 ghcr.io/alibaba/tengine:latest
 每次发布都会为主流发行版（RHEL/Rocky/Alma/Anolis/openEuler/SLES、Debian/Ubuntu、Alpine）提供 x86_64 和 aarch64 架构的 `.rpm`、`.deb` 和 `.apk` 软件包，作为附件放在[发布页面](https://github.com/alibaba/tengine/releases)：
 
 ```bash
-dnf install https://github.com/alibaba/tengine/releases/download/3.2.0/tengine-3.2.0-<ts>.el9.x86_64.rpm
+dnf install https://github.com/alibaba/tengine/releases/download/3.2.1/tengine-3.2.1-<ts>.el9.x86_64.rpm
 ```
 
 这些软件包可与发行版自带的 nginx 共存，不会产生冲突。完整功能集、自行构建软件包及容器镜像的说明见[构建指南](packages/build/README.md)（[英文版](packages/build/README.en.md)）。

@@ -1,17 +1,33 @@
-Changes with Tengine (unreleased)
+Changes with Tengine 3.2.1                                         10 Dec 2026
 
-    *) Security: 合入 nginx 1.31.11 对 CVE-2026-137663、CVE-2026-141128、
-       CVE-2026-141132、CVE-2026-141133 和 CVE-2026-141138 的修复。
-       CVE-2026-141135 属于 nginx 原生 HTTP/3 实现，不是本次移植的修复。
+    *) Security: merged the nginx 1.31.11 fixes for CVE-2026-137663,
+       CVE-2026-141128, CVE-2026-141132, CVE-2026-141133 and
+       CVE-2026-141138; CVE-2026-141135 affects only the nginx-native
+       HTTP/3 implementation, which Tengine does not build (lianglli)
 
-    *) Change: 内核基线升级至 nginx 1.31.11，保留 Tengine 自定义模块。
-       HTTP/3 继续由 XQUIC 提供，不引入 nginx 原生 QUIC 协议栈。
+    *) Change: the core was upgraded to nginx 1.31.11, keeping
+       Tengine's custom modules; HTTP/3 continues to be provided by
+       XQUIC, not the nginx-native QUIC stack (lianglli)
 
-    *) Change: 软件包和 CI 的 XQUIC 基线升级至 v1.9.9，模块继续使用同一代
-       公开的 CID 和连接设置接口。
+    *) Change: the xquic baseline used by packages and CI was upgraded
+       to v1.9.9; the module keeps using the same generation of public
+       CID and connection-settings APIs (lianglli)
 
-    *) Bugfix: 同步空变量 root、HTTP/2 流控、DNS 名称长度、TLS 握手变量及
-       邮件代理 Auth-Wait 期间的 worker_shutdown_timeout 修复。
+    *) Bugfix: synced the nginx 1.31.11 fixes for an empty "root"
+       value, HTTP/2 flow control, the $ssl_curve variable with OpenSSL
+       prior to 3.5.0, "worker_shutdown_timeout" during Auth-Wait in
+       the mail proxy, and resolver issues including DNS name length
+       validation (lianglli)
+
+    *) Bugfix: building with --with-pcre or --with-zlib source
+       directories failed to link on toolchains that enable PIE by
+       default; the bundled PCRE and zlib builds now produce
+       position-independent code (lianglli)
+
+    *) Bugfix: a spurious "protocol options redefined" warning was
+       logged when multiple virtual servers listened on the same
+       address:port with XQUIC or XUDP, because the listen protocol
+       bitfield truncated the XQUIC and XUDP bits (iczero)
 
 
 Changes with Tengine 3.2.0                                         05 Dec 2026

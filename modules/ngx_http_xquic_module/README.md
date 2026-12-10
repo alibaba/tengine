@@ -29,7 +29,7 @@ HTTP/3 集成测试验证的组合。未列出的组合不承诺兼容。
 | --- | --- | --- | --- |
 | 3.1.0 | v1.8.0 之前 | v1.6.0 | 使用不带 `xqc_engine_t` 参数的旧式 CID 和连接设置 API；不兼容 v1.8.0 及后续版本。 |
 | 3.2.0 | v1.8.0 至 v1.9.8 | v1.9.8 | 使用与引擎关联的 CID 和连接设置接口。 |
-| Development | v1.8.0 至 v1.9.9 | v1.9.9 | [`deps.env`](../../packages/build/deps.env) |
+| 3.2.1 | v1.8.0 至 v1.9.9 | v1.9.9 | 使用与引擎关联的 CID 和连接设置接口；版本固定于 [`deps.env`](../../packages/build/deps.env)。 |
 
 XQUIC v1.8.0 将 `xqc_scid_str`、`xqc_dcid_str` 和
 `xqc_server_set_conn_settings` 等接口改为接收 `xqc_engine_t`，这是两代

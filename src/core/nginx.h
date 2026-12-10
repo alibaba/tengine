@@ -14,8 +14,8 @@
 #define NGINX_VER          "nginx/" NGINX_VERSION
 
 #define TENGINE            "Tengine"
-#define tengine_version    3002000
-#define TENGINE_VERSION    "3.2.0"
+#define tengine_version    3002001
+#define TENGINE_VERSION    "3.2.1"
 #define TENGINE_VER        TENGINE "/" TENGINE_VERSION
 
 #ifdef NGX_BUILD

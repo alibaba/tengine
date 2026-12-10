@@ -43,9 +43,9 @@
 #                           see packages/build/sign-release.sh.
 #
 # Produced artifacts land in --outdir, e.g.
-#     tengine-3.2.0-20260604232239.el7u2.x86_64.rpm
-#     tengine_3.2.0-20260604232239~bookworm_amd64.deb
-#     tengine-3.2.0_p20260604232239-r0.apk
+#     tengine-3.2.1-20260604232239.el7u2.x86_64.rpm
+#     tengine_3.2.1-20260604232239~bookworm_amd64.deb
+#     tengine-3.2.1_p20260604232239-r0.apk
 #
 # Written in POSIX sh on purpose: it re-executes itself inside bare distro
 # images where /bin/sh may be dash or busybox ash.

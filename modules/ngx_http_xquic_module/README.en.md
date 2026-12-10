@@ -28,7 +28,7 @@ build and HTTP/3 integration tests. Unlisted combinations are not guaranteed.
 | --- | --- | --- | --- |
 | 3.1.0 | Before v1.8.0 | v1.6.0 | Uses legacy CID and connection-settings APIs without an `xqc_engine_t` argument; incompatible with v1.8.0 and later. |
 | 3.2.0 | v1.8.0 through v1.9.8 | v1.9.8 | Engine-scoped CID and connection-settings APIs. |
-| Development | v1.8.0 through v1.9.9 | v1.9.9 | [`deps.env`](../../packages/build/deps.env) |
+| 3.2.1 | v1.8.0 through v1.9.9 | v1.9.9 | Engine-scoped CID and connection-settings APIs; pinned in [`deps.env`](../../packages/build/deps.env). |
 
 XQUIC v1.8.0 changed APIs including `xqc_scid_str`, `xqc_dcid_str`, and
 `xqc_server_set_conn_settings` to accept `xqc_engine_t`, marking the compatibility
