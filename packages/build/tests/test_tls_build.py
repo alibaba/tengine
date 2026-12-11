@@ -55,12 +55,12 @@ class TLSBuildTest(unittest.TestCase):
         (scripts / "deps.env").write_text(
             'TENGINE_DEP_IDS="tongsuo xquic"\n'
             'dep_tongsuo="test/Tongsuo 8.5.0 Tongsuo-8.5.0 unused"\n'
-            'dep_xquic="test/xquic v1.9.8 xquic-1.9.8 unused"\n')
+            'dep_xquic="test/xquic v1.9.9 xquic-1.9.9 unused"\n')
         self.src = self.root / "dist/deps"
         self.src.mkdir(parents=True)
         self.work = self.root / "dist/deps-build"
         self.tls = self.work / "Tongsuo-8.5.0"
-        self.xqc = self.work / "xquic-1.9.8/build"
+        self.xqc = self.work / "xquic-1.9.9/build"
         self.log = self.root / "commands.log"
         bindir = self.root / "bin"
         bindir.mkdir()
@@ -74,7 +74,7 @@ class TLSBuildTest(unittest.TestCase):
         self.env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}",
                         COMMAND_LOG=str(self.log), CC="cc", TENGINE_DEP_CFLAGS="")
         for name, tag, directory in (("tongsuo", "8.5.0", "Tongsuo-8.5.0"),
-                                     ("xquic", "v1.9.8", "xquic-1.9.8")):
+                                     ("xquic", "v1.9.9", "xquic-1.9.9")):
             tree = self.root / "archives" / directory
             tree.mkdir(parents=True)
             (tree / "LICENSE").write_text("test license\n")
@@ -410,7 +410,7 @@ class TLSReleaseCoverageTest(unittest.TestCase):
                 path = bindir / name
                 path.write_text(STUB)
                 path.chmod(0o755)
-            for name in ("Tongsuo-8.5.0", "xquic-1.9.8", "tengine"):
+            for name in ("Tongsuo-8.5.0", "xquic-1.9.9", "tengine"):
                 (root / name).mkdir()
             for name, command in (("Tongsuo-8.5.0/config", "tls-config"),
                                   ("tengine/configure", "tengine-config")):

@@ -35,10 +35,10 @@ packages can **coexist** with the distribution's nginx package.
 Example artifact names:
 
 ```
-tengine-3.2.0-20260604232239.el9.x86_64.rpm
-tengine-3.2.0-20260604232239.el9.aarch64.rpm
-tengine_3.2.0-20260604232239~bookworm_amd64.deb
-tengine-3.2.0_p20260604232239-r0.apk
+tengine-3.2.1-20260604232239.el9.x86_64.rpm
+tengine-3.2.1-20260604232239.el9.aarch64.rpm
+tengine_3.2.1-20260604232239~bookworm_amd64.deb
+tengine-3.2.1_p20260604232239-r0.apk
 ```
 
 Each target also produces two kinds of subpackages:
@@ -53,7 +53,7 @@ on libperl. It is dynamic and **not loaded by default**; add `load_module` to th
 main configuration to enable it. Debug packages are collected into a separate
 release directory; see [collect-release.sh](collect-release.sh).
 
-The version (`3.2.0`) is read automatically from `TENGINE_VERSION` in
+The version (`3.2.1`) is read automatically from `TENGINE_VERSION` in
 `src/core/nginx.h`. The release is a build timestamp, which can be fixed with
 `--timestamp`.
 
@@ -152,7 +152,7 @@ LTS targets.
 > openEuler images have an empty `%dist`, which would produce identical RPM
 > names for the two targets. `build.sh` assigns `.oe2203` and `.oe2403` through
 > `target_dist` in `run_docker_target`. Anolis images already supply `%dist`,
-> producing names such as `tengine-3.2.0-<ts>.an8.x86_64.rpm`.
+> producing names such as `tengine-3.2.1-<ts>.an8.x86_64.rpm`.
 
 > openEuler repositories default to metalinks at `mirrors.openeuler.org`, which
 > return mirrors in China. Downloads on GitHub runners can fall to a few kB/s;
@@ -239,7 +239,7 @@ checks. Both use the checkout corresponding to the tested artifact.
 The script reads the `tengine -V` banner from stdin and compares it against:
 
 - `TENGINE_VERSION` and `NGINX_VERSION` from `src/core/nginx.h`. These identify the
-  source tree, not the release tag, so RC builds also report `3.2.0`.
+  source tree, not the release tag, so RC builds also report `3.2.1`.
 - The third field of each Tongsuo/xquic entry in `packages/build/deps.env`, which
   is the tarball's top-level directory name. Configure records paths such as
   `--with-openssl=../deps-build/Tongsuo-8.5.0`, so matching this directory matches
@@ -281,10 +281,10 @@ Two bases × two variants, all multi-arch (amd64 + arm64), published to ghcr.io:
 
 | Dockerfile | Base | Variant | Image tags |
 |---|---|---|---|
-| [Dockerfile](../../Dockerfile) | `debian:13` → `debian:13-slim` | Default | `3.2.0`, `3.2`, `3`, `latest`, `3.2.0-trixie`, `3.2-trixie`, `3-trixie`, `trixie` |
+| [Dockerfile](../../Dockerfile) | `debian:13` → `debian:13-slim` | Default | `3.2.1`, `3.2`, `3`, `latest`, `3.2.1-trixie`, `3.2-trixie`, `3-trixie`, `trixie` |
 | Same | Same | `--target perl` | Each tag above with `-perl`; floating aliases are `perl` / `trixie-perl` |
-| [Dockerfile.alpine](../../Dockerfile.alpine) | `alpine:3.24` | Default | `3.2.0-alpine`, `3.2-alpine`, `3-alpine`, `alpine`, `3.2.0-alpine3.24`, `3.2-alpine3.24`, `3-alpine3.24`, `alpine3.24` |
-| Same | Same | `--target perl` | Also with `-perl`: `3.2.0-alpine-perl`, `alpine-perl`, `3.2.0-alpine3.24-perl`, `alpine3.24-perl` |
+| [Dockerfile.alpine](../../Dockerfile.alpine) | `alpine:3.24` | Default | `3.2.1-alpine`, `3.2-alpine`, `3-alpine`, `alpine`, `3.2.1-alpine3.24`, `3.2-alpine3.24`, `3-alpine3.24`, `alpine3.24` |
+| Same | Same | `--target perl` | Also with `-perl`: `3.2.1-alpine-perl`, `alpine-perl`, `3.2.1-alpine3.24-perl`, `alpine3.24-perl` |
 
 Bases match the official nginx images (trixie and the latest Alpine), as does the
 tag structure: full version, minor/major series, floating aliases, distribution
@@ -294,8 +294,8 @@ generates the tag list centrally and derives distribution suffixes from each
 Dockerfile's `BASE_IMAGE`, so changing the base updates the tags automatically.
 For Debian, add a version-to-codename entry when necessary.
 
-Prerelease tags such as `3.2.0-rc1` publish only versioned tags such as
-`3.2.0-rc1` and `3.2.0-rc1-trixie`; they never move `latest`, `3.2`, or `3`.
+Prerelease tags such as `3.2.1-rc1` publish only versioned tags such as
+`3.2.1-rc1` and `3.2.1-rc1-trixie`; they never move `latest`, `3.2`, or `3`.
 
 Local builds:
 
@@ -661,7 +661,7 @@ All versions are pinned in [deps.env](deps.env). Update the pins there and run
 | Dependency | Version | Notes |
 |---|---|---|
 | Tongsuo | `8.5.0` | OpenSSL 3.5.4 baseline; `enable-ntls no-shared no-threads no-tests -fPIC` |
-| xquic | `v1.9.8` | CMake `-DSSL_TYPE=babassl`; requires CMake ≥ 3.5 |
+| xquic | `v1.9.9` | CMake `-DSSL_TYPE=babassl`; requires CMake ≥ 3.5 |
 | luajit2 | `v2.1-20260724` | OpenResty fork; `CFLAGS=-fPIC` |
 | lua-resty-core | `v0.1.32` | **Required**; Tengine cannot start without it |
 | lua-resty-lrucache | `v0.15` | Dependency of resty.core |

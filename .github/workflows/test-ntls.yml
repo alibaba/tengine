@@ -92,7 +92,7 @@ jobs:
         with:
           repository: alibaba/xquic
           # Supported API baseline; keep in sync with packages/build/deps.env.
-          ref: v1.9.8
+          ref: v1.9.9
           path: xquic
       - name: build xquic
         working-directory: xquic
@@ -174,10 +174,11 @@ jobs:
       - name: run xquic test cases
         working-directory: tengine
         env:
-          TEST_XQUIC_CLIENT: ${{ github.workspace }}/xquic/build/test_client
+          TEST_XQUIC_CLIENT: ${{ github.workspace }}/xquic/build/tests/test_client
           TEST_NGINX_BINARY: /usr/local/tengine/sbin/tengine
           TEST_NGINX_LEAVE: 1
         run: |
+          test -x "$TEST_XQUIC_CLIENT"
           prove -Itests/nginx-tests/nginx-tests/lib/ modules/ngx_http_xquic_module/t
       - name: debug
         if: ${{ failure() }}

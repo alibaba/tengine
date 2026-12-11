@@ -1,3 +1,35 @@
+Changes with Tengine 3.2.1                                         10 Dec 2026
+
+    *) Security: merged the nginx 1.31.11 fixes for CVE-2026-137663,
+       CVE-2026-141128, CVE-2026-141132, CVE-2026-141133 and
+       CVE-2026-141138; CVE-2026-141135 affects only the nginx-native
+       HTTP/3 implementation, which Tengine does not build (lianglli)
+
+    *) Change: the core was upgraded to nginx 1.31.11, keeping
+       Tengine's custom modules; HTTP/3 continues to be provided by
+       XQUIC, not the nginx-native QUIC stack (lianglli)
+
+    *) Change: the xquic baseline used by packages and CI was upgraded
+       to v1.9.9; the module keeps using the same generation of public
+       CID and connection-settings APIs (lianglli)
+
+    *) Bugfix: synced the nginx 1.31.11 fixes for an empty "root"
+       value, HTTP/2 flow control, the $ssl_curve variable with OpenSSL
+       prior to 3.5.0, "worker_shutdown_timeout" during Auth-Wait in
+       the mail proxy, and resolver issues including DNS name length
+       validation (lianglli)
+
+    *) Bugfix: building with --with-pcre or --with-zlib source
+       directories failed to link on toolchains that enable PIE by
+       default; the bundled PCRE and zlib builds now produce
+       position-independent code (lianglli)
+
+    *) Bugfix: a spurious "protocol options redefined" warning was
+       logged when multiple virtual servers listened on the same
+       address:port with XQUIC or XUDP, because the listen protocol
+       bitfield truncated the XQUIC and XUDP bits (iczero)
+
+
 Changes with Tengine 3.2.0                                         05 Dec 2026
 
     *) Security: fixed CVE-2026-132779, excessive CPU usage caused by

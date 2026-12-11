@@ -27,7 +27,8 @@ build and HTTP/3 integration tests. Unlisted combinations are not guaranteed.
 | Tengine version | Key&nbsp;XQUIC&nbsp;API&nbsp;range | Recommended&nbsp;and&nbsp;tested&nbsp;XQUIC | Notes |
 | --- | --- | --- | --- |
 | 3.1.0 | Before v1.8.0 | v1.6.0 | Uses legacy CID and connection-settings APIs without an `xqc_engine_t` argument; incompatible with v1.8.0 and later. |
-| 3.2.0 and master | v1.8.0 through v1.9.8 | v1.9.8 | Uses engine-scoped CID and connection-settings APIs; v1.9.8 is the current packaging and CI baseline. |
+| 3.2.0 | v1.8.0 through v1.9.8 | v1.9.8 | Engine-scoped CID and connection-settings APIs. |
+| 3.2.1 | v1.8.0 through v1.9.9 | v1.9.9 | Engine-scoped CID and connection-settings APIs; pinned in [`deps.env`](../../packages/build/deps.env). |
 
 XQUIC v1.8.0 changed APIs including `xqc_scid_str`, `xqc_dcid_str`, and
 `xqc_server_set_conn_settings` to accept `xqc_engine_t`, marking the compatibility
@@ -40,9 +41,9 @@ for an untested combination.
 wget -c "https://github.com/Tongsuo-Project/Tongsuo/archive/refs/tags/8.5.0.tar.gz"
 tar -xf 8.5.0.tar.gz
 
-# Download xquic 1.9.8, compatible with the current Tengine API and tested
-wget -c "https://github.com/alibaba/xquic/archive/refs/tags/v1.9.8.tar.gz"
-tar -xf v1.9.8.tar.gz
+# Download xquic 1.9.9, compatible with the current Tengine API and tested
+wget -c "https://github.com/alibaba/xquic/archive/refs/tags/v1.9.9.tar.gz"
+tar -xf v1.9.9.tar.gz
 
 # Get Tengine (3.0.0 or later); this example checks out master
 # A specific release may also be used, subject to the compatibility table above
@@ -60,10 +61,10 @@ export SSL_LIB_PATH_STR="${PWD}/libssl.a;${PWD}/libcrypto.a"
 cd ../
 
 # Build xquic against these static libraries
-cd xquic-1.9.8/
+cd xquic-1.9.9/
 mkdir -p build; cd build
 # Add -DXQC_ENABLE_TESTING=1 to also build test_client for the checks below
-cmake -G "Unix Makefiles" -DXQC_SUPPORT_SENDMMSG_BUILD=1 -DXQC_ENABLE_BBR2=1 -DXQC_ENABLE_RENO=1 -DSSL_TYPE="${SSL_TYPE_STR}" -DSSL_PATH="${SSL_PATH_STR}" -DSSL_INC_PATH="${SSL_INC_PATH_STR}" -DSSL_LIB_PATH="${SSL_LIB_PATH_STR}" ..
+cmake -G "Unix Makefiles" -DCMAKE_C_FLAGS="-Wno-deprecated-declarations" -DXQC_SUPPORT_SENDMMSG_BUILD=1 -DXQC_ENABLE_BBR2=1 -DXQC_ENABLE_RENO=1 -DSSL_TYPE="${SSL_TYPE_STR}" -DSSL_PATH="${SSL_PATH_STR}" -DSSL_INC_PATH="${SSL_INC_PATH_STR}" -DSSL_LIB_PATH="${SSL_LIB_PATH_STR}" ..
 make
 # Tengine rebuilds Tongsuo with its own options; do not reuse xquic's objects
 make -C ../../Tongsuo-8.5.0 clean
@@ -76,8 +77,8 @@ cd tengine
 ./configure \
   --prefix=/usr/local/tengine \
   --sbin-path=sbin/tengine \
-  --with-xquic-inc="../xquic-1.9.8/include" \
-  --with-xquic-lib="../xquic-1.9.8/build" \
+  --with-xquic-inc="../xquic-1.9.9/include" \
+  --with-xquic-lib="../xquic-1.9.9/build" \
   --with-http_v2_module \
   --without-http_rewrite_module \
   --add-module=modules/ngx_http_xquic_module \
@@ -257,7 +258,7 @@ Tengine now listens on UDP port 2443 for HTTP3 requests. Test with xquic's
 `test_client`, built by adding `-DXQC_ENABLE_TESTING=1` to its CMake invocation:
 
 ```shell
-./test_client -a 127.0.0.1 -p 2443 -u https://domain/
+../xquic-1.9.9/build/tests/test_client -a 127.0.0.1 -p 2443 -u https://domain/
 ```
 
 For more directives, see the official

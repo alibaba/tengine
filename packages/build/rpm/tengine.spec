@@ -17,7 +17,7 @@
 #         --define "_sourcedir $PWD/dist"
 #
 # Useful --define overrides:
-#     tengine_version 3.2.0     upstream version (filled in by build.sh)
+#     tengine_version 3.2.1     upstream version (filled in by build.sh)
 #     build_ts 20260604232239   release timestamp; defaults to build time
 #     dist .el7u2               vendor dist tag, e.g. Alibaba Cloud Linux
 #     with_zstd 1               enable ngx_zstd  (needs libzstd-devel)
@@ -30,7 +30,7 @@
 #     --without perl            no tengine-module-perl subpackage
 #
 
-%{!?tengine_version:%global tengine_version 3.2.0}
+%{!?tengine_version:%global tengine_version 3.2.1}
 %{!?build_ts:%global build_ts %(date +%%Y%%m%%d%%H%%M%%S)}
 
 # rpm records the builder's hostname in the BUILDHOST tag and it travels with
@@ -436,6 +436,15 @@ exit 0
 %endif
 
 %changelog
+* Thu Dec 10 2026 Tengine Team <tengine@taobao.net> - 3.2.1-1
+- Move the pinned dependency baseline in packages/build/deps.env to xquic
+  v1.9.9 and build from nginx core 1.31.11. The 1.31.11 core carries the
+  CVE-2026-137663, CVE-2026-141128, CVE-2026-141132, CVE-2026-141133 and
+  CVE-2026-141138 fixes; HTTP/3 continues to be served by XQUIC and the
+  nginx-native QUIC stack is not introduced. xquic v1.9.9 stays within the
+  engine-scoped API generation ngx_http_xquic_module supports, so no module
+  source changed.
+
 * Thu Nov 19 2026 Tengine Team <tengine@taobao.net> - 3.2.0-3
 - Move the pinned dependency baseline in packages/build/deps.env to Tongsuo
   8.5.0 and xquic v1.9.8, and build from nginx core 1.31.9. Tongsuo 8.5.0 is

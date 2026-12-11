@@ -31,10 +31,10 @@ LuaJIT + resty 运行时库全部内置，版本 pin 在 [deps.env](deps.env)。
 产物命名示例：
 
 ```
-tengine-3.2.0-20260604232239.el9.x86_64.rpm
-tengine-3.2.0-20260604232239.el9.aarch64.rpm
-tengine_3.2.0-20260604232239~bookworm_amd64.deb
-tengine-3.2.0_p20260604232239-r0.apk
+tengine-3.2.1-20260604232239.el9.x86_64.rpm
+tengine-3.2.1-20260604232239.el9.aarch64.rpm
+tengine_3.2.1-20260604232239~bookworm_amd64.deb
+tengine-3.2.1_p20260604232239-r0.apk
 ```
 
 每个目标除主包外还产出两类子包：
@@ -48,7 +48,7 @@ tengine-3.2.0_p20260604232239-r0.apk
 **默认不加载**，需在主配置中显式 `load_module`。调试符号包在发布时分流到独立
 目录，见 [collect-release.sh](collect-release.sh)。
 
-版本号 `3.2.0` 自动取自 `src/core/nginx.h` 的 `TENGINE_VERSION`，
+版本号 `3.2.1` 自动取自 `src/core/nginx.h` 的 `TENGINE_VERSION`，
 Release 为构建时间戳（可用 `--timestamp` 固定）。
 
 deb 版本号带 `~<codename>` 后缀（`~bookworm`、`~noble`……）：deb 的版本与文件名
@@ -135,7 +135,7 @@ Ubuntu 22.04/24.04/26.04、SLES 15 SP6+/16、Alpine 3.21~3.24，均双架构）�
 > openEuler 镜像的 `%dist` 为空，两个 openEuler 目标会产出同名 rpm，因此
 > `build.sh` 为它们分别指定 `.oe2203` / `.oe2403`（见 `run_docker_target` 的
 > `target_dist`）。Anolis 无此问题 —— 其镜像自带 `%dist`，产物形如
-> `tengine-3.2.0-<ts>.an8.x86_64.rpm`。
+> `tengine-3.2.1-<ts>.an8.x86_64.rpm`。
 
 > openEuler 镜像的仓库默认走 `mirrors.openeuler.org` 的 metalink，而它给出的镜像
 > 站都在国内：GitHub runner 上拉包只有几 kB/s，librepo 会以 “Operation too slow”
@@ -207,7 +207,7 @@ libdir、Perl 子包和 glibc/musl 均需验证；新增发布目标会同时进
 脚本从 stdin 读 `tengine -V` 的 banner，与两处源码对账：
 
 - core 版本取 `src/core/nginx.h` 的 `TENGINE_VERSION` 与 `NGINX_VERSION`。两者来自
-  编译该二进制的那棵树而非 release tag，所以 rc 预发布同样报告 `3.2.0`；
+  编译该二进制的那棵树而非 release tag，所以 rc 预发布同样报告 `3.2.1`；
 - Tongsuo 与 xquic 取 `packages/build/deps.env` 每条的第 3 字段，即 tarball 的顶层
   目录名。configure 会原样记录 `--with-openssl=../deps-build/Tongsuo-8.5.0` 这类
   路径，因此在 banner 里匹配目录名等价于匹配构建源，依赖升级时脚本无需改动。这条链
@@ -244,10 +244,10 @@ artifact 90 天过期且需要登录 GitHub。
 
 | Dockerfile | 基底 | 变体 | 镜像 tag |
 |---|---|---|---|
-| [Dockerfile](../../Dockerfile) | `debian:13` → `debian:13-slim` | 默认 | `3.2.0`、`3.2`、`3`、`latest`、`3.2.0-trixie`、`3.2-trixie`、`3-trixie`、`trixie` |
+| [Dockerfile](../../Dockerfile) | `debian:13` → `debian:13-slim` | 默认 | `3.2.1`、`3.2`、`3`、`latest`、`3.2.1-trixie`、`3.2-trixie`、`3-trixie`、`trixie` |
 | 同上 | 同上 | `--target perl` | 上面每个 tag 加 `-perl` 后缀，浮动别名为 `perl` / `trixie-perl` |
-| [Dockerfile.alpine](../../Dockerfile.alpine) | `alpine:3.24` | 默认 | `3.2.0-alpine`、`3.2-alpine`、`3-alpine`、`alpine`、`3.2.0-alpine3.24`、`3.2-alpine3.24`、`3-alpine3.24`、`alpine3.24` |
-| 同上 | 同上 | `--target perl` | 同样加 `-perl`：`3.2.0-alpine-perl`、`alpine-perl`、`3.2.0-alpine3.24-perl`、`alpine3.24-perl` |
+| [Dockerfile.alpine](../../Dockerfile.alpine) | `alpine:3.24` | 默认 | `3.2.1-alpine`、`3.2-alpine`、`3-alpine`、`alpine`、`3.2.1-alpine3.24`、`3.2-alpine3.24`、`3-alpine3.24`、`alpine3.24` |
+| 同上 | 同上 | `--target perl` | 同样加 `-perl`：`3.2.1-alpine-perl`、`alpine-perl`、`3.2.1-alpine3.24-perl`、`alpine3.24-perl` |
 
 基底与 nginx 官方镜像一致（trixie + 最新 Alpine），tag 形状也照其体系：版本号、
 minor/major 系列、浮动别名，各自再带一份发行版后缀，变体后缀再乘一遍（nginx 的
@@ -256,7 +256,7 @@ minor/major 系列、浮动别名，各自再带一份发行版后缀，变体�
 发行版部分是从两个 Dockerfile 的 `BASE_IMAGE` 反解出来的——换基底时 tag 自动跟着变，
 Debian 只需在脚本的版本号→代号表里补一行。
 
-预发布 tag（`3.2.0-rc1` 等）只发版本号形态的 `3.2.0-rc1`、`3.2.0-rc1-trixie`，
+预发布 tag（`3.2.1-rc1` 等）只发版本号形态的 `3.2.1-rc1`、`3.2.1-rc1-trixie`，
 不移动 `latest` / `3.2` / `3` 这类滚动 tag。
 
 本地构建：
@@ -590,7 +590,7 @@ zstd、GeoIP 为可选模块，不属于默认发布模块集。
 | 依赖 | 版本 | 说明 |
 |---|---|---|
 | Tongsuo | `8.5.0` | OpenSSL 3.5.4 基线；`enable-ntls no-shared no-threads no-tests -fPIC` |
-| xquic | `v1.9.8` | cmake `-DSSL_TYPE=babassl`，需 CMake ≥ 3.5 |
+| xquic | `v1.9.9` | cmake `-DSSL_TYPE=babassl`，需 CMake ≥ 3.5 |
 | luajit2 | `v2.1-20260724` | openresty fork，`CFLAGS=-fPIC` |
 | lua-resty-core | `v0.1.32` | **必需**，缺它 tengine 直接起不来 |
 | lua-resty-lrucache | `v0.15` | resty.core 依赖 |

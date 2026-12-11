@@ -26,7 +26,7 @@ select STDERR; $| = 1;
 select STDOUT; $| = 1;
 
 my $t = Test::Nginx->new()->has(qw/http http_v2 proxy rewrite charset gzip/)
-	->plan(143);
+	->plan(144);
 
 $t->write_file_expand('nginx.conf', <<'EOF');
 
@@ -788,6 +788,20 @@ $sum = eval join '+', map { $_->{length} } @data;
 is($sum, 2**16 + 80, 'iws - increased');
 
 }
+
+# An initial window increase exceeding the stream window limit is a
+# connection error (RFC 9113, section 6.9.2).
+
+$s = Test::Nginx::HTTP2->new();
+$sid = $s->new_stream({ path => '/t1.html' });
+$s->read(all => [{ sid => $sid, length => 2**16 - 1 }]);
+
+$s->h2_window(2**31 - 1, $sid);
+$s->h2_settings(0, 0x4 => 2**16);
+
+$frames = $s->read(all => [{ type => 'GOAWAY' }]);
+($frame) = grep { $_->{type} eq 'GOAWAY' } @$frames;
+is($frame && $frame->{code}, 3, 'iws - connection flow control error');
 
 # probe for negative available space in a flow control window
 

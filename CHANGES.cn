@@ -1,3 +1,12 @@
+Tengine 3.2.1 [2026-12-10]
+
+* 安全： 合入nginx 1.31.11对CVE-2026-137663、CVE-2026-141128、CVE-2026-141132、CVE-2026-141133和CVE-2026-141138的修复；CVE-2026-141135仅影响nginx原生HTTP/3实现，Tengine未构建该协议栈，不受影响 (lianglli)
+* 变更： 内核基线升级至nginx 1.31.11，保留Tengine自定义模块；HTTP/3继续由XQUIC提供，不引入nginx原生QUIC协议栈 (lianglli)
+* 变更： 软件包与CI使用的xquic基线升级至v1.9.9，模块仍使用同一代公开的CID和连接设置接口 (lianglli)
+* 修复： 同步nginx 1.31.11的若干修复：root求值为空、HTTP/2流控、OpenSSL 3.5.0之前未建立会话时$ssl_curve变量段错误、邮件代理Auth-Wait期间worker_shutdown_timeout失效，以及resolver问题（含DNS名称长度校验） (lianglli)
+* 修复： 以--with-pcre或--with-zlib指定源码目录构建时，在默认启用PIE的工具链下链接失败；随源码构建的PCRE与zlib库现在生成位置无关代码 (lianglli)
+* 修复： 修复多个server在同一address:port上启用XQUIC或XUDP时误报protocol options redefined告警的问题：监听协议位域过窄，截断了XQUIC与XUDP协议位 (iczero)
+
 Tengine 3.2.0 [2026-12-05]
 
 * 安全： 修复CVE-2026-132779，写链在没有发送进展时反复重投递写事件导致的CPU占用过高，如启用ssl_early_data或通过TLS连接upstream时 (lianglli)

@@ -1,3 +1,48 @@
+Changes with nginx 1.31.11                                       09 Dec 2026
+
+    *) Security: use-after-free might occur in a worker process if a
+       subrequest was created while discarding the request body
+       (CVE-2026-137663).
+
+    *) Security: a segmentation fault might occur in a worker process when
+       using TLSv1.3 if a connection switched to the keepalive state with a
+       pending write operation (CVE-2026-141128).
+
+    *) Security: a buffer overflow might occur in a worker process when
+       using the "underscores_in_headers" directive while proxying a
+       specially crafted request to FastCGI, SCGI, or uwsgi backends
+       (CVE-2026-141132).
+
+    *) Security: uninitialized memory of a worker process might be disclosed
+       to a client via the $document_root variable if the "root" or "alias"
+       directives used variables that might contain null characters
+       (CVE-2026-141133). Thanks to memN0ps (Palo Alto Networks Unit 42).
+
+    *) Security: use-after-free might occur in a worker process when using
+       HTTP/3 with OCSP stapling or the "ssl_ocsp" directive
+       (CVE-2026-141135).
+
+    *) Security: a buffer overflow might occur in a worker process while
+       processing a specially crafted mp4 file with the
+       ngx_http_mp4_module (CVE-2026-141138).
+
+    *) Bugfix: a request might be handled incorrectly, if a "root" directive
+       evaluated to an empty value.
+
+    *) Bugfix: in flow control in the ngx_http_v2_module.
+
+    *) Bugfix: a segmentation fault might occur in a worker process when
+       using the $ssl_curve variable with OpenSSL prior to 3.5.0 if no
+       session was established yet.
+
+    *) Bugfix: the "worker_shutdown_timeout" directive might not work
+       during Auth-Wait in the mail proxy module.
+
+    *) Bugfixes and improvements in the resolver.
+
+    *) Bugfixes and improvements in HTTP/3.
+
+
 Changes with nginx 1.31.10                                       23 Nov 2026
 
     *) Security: excessive CPU usage caused by repeated posting of write
