@@ -237,6 +237,10 @@ jobs:
          make -j"$(nproc)"
      - name: test release TLS dependency builder
        run: python3 packages/build/tests/test_tls_build.py
+     - name: test source library PIC and PIE build rules
+       env:
+         CC: ${{ matrix.cc }}
+       run: python3 packages/build/tests/test_source_libs_pie.py
      - name: test release HTTP/3 and HTTPS handshakes
        run: |
          python3 -m venv "${RUNNER_TEMP}/http3-client"

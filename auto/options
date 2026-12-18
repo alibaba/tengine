@@ -200,6 +200,7 @@ NGX_LIBATOMIC=NO
 
 USE_JEMALLOC=NO
 JEMALLOC=NONE
+JEMALLOC_OPT=
 
 NGX_CPU_CACHE_LINE=
 
@@ -469,6 +470,7 @@ $0: warning: the \"--with-sha1-asm\" option is deprecated"
 
         --with-jemalloc)                 USE_JEMALLOC=YES           ;;
         --with-jemalloc=*)               JEMALLOC="$value"          ;;
+        --with-jemalloc-opt=*)           JEMALLOC_OPT="$value"      ;;
 
         --without-http-upstream-rbtree)  HTTP_UPSTREAM_RBTREE=NO    ;;
 
@@ -696,6 +698,7 @@ cat << END
 
   --with-jemalloc                    force jemalloc library usage
   --with-jemalloc=DIR                set path to jemalloc library files
+  --with-jemalloc-opt=OPTIONS        set additional build options for jemalloc
 
   --with-openssl=DIR                 set path to OpenSSL library sources
   --with-openssl-opt=OPTIONS         set additional build options for OpenSSL

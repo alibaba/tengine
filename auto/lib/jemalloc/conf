@@ -8,8 +8,8 @@ if [ $JEMALLOC != NONE ]; then
 
         *)
             have=NGX_JEMALLOC . auto/have
-            LINK_DEPS="$LINK_DEPS $JEMALLOC/lib/libjemalloc.a"
-            CORE_LIBS="$CORE_LIBS $JEMALLOC/lib/libjemalloc.a -lpthread"
+            LINK_DEPS="$LINK_DEPS $JEMALLOC/lib/libjemalloc_pic.a"
+            CORE_LIBS="$CORE_LIBS $JEMALLOC/lib/libjemalloc_pic.a -lpthread"
             CFLAGS="$CFLAGS -fno-builtin-malloc -fno-builtin-calloc -fno-builtin-realloc -fno-builtin-free"
         ;;
 
