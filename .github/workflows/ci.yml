@@ -42,6 +42,10 @@ jobs:
      # failing build cannot mask them, and so they fail fast.
      - name: TLS dependency build and cache regression unit tests
        run: python3 packages/build/tests/test_tls_build.py
+     - name: source library PIC and PIE build unit tests
+       env:
+         CC: ${{ matrix.compiler.CC }}
+       run: python3 packages/build/tests/test_source_libs_pie.py
      - name: upstream check HTTP parser unit tests
        env:
          CC: ${{ matrix.compiler.CC }}
@@ -259,3 +263,91 @@ jobs:
            tengine-tests/tunnel.t \
            tengine-tests/tunnel_auth_basic.t \
            tengine-tests/tunnel_next_upstream.t
+  # Build Tengine as an explicit PIE executable (-fPIE / -pie with full RELRO)
+  # while compiling PCRE2, zlib, jemalloc and libatomic_ops statically from
+  # source directories (--with-<lib>=<dir>). System-library builds in the jobs
+  # above never exercise auto/lib/*/make, which is how missing PIC flags in
+  # those rules previously escaped CI on hardened PIE toolchains.
+  source-libs-pie-test:
+   name: test tengine source libs PIE
+   runs-on: "ubuntu-24.04"
+   steps:
+     - uses: actions/checkout@v7
+     - name: get dependencies
+       run: |
+         echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
+         sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+         sudo apt update
+         sudo apt remove nginx libgd3
+         sudo apt install -y autoconf automake libtool libssl-dev binutils file
+     - name: checkout pcre2
+       uses: actions/checkout@v7
+       with:
+         repository: PCRE2Project/pcre2
+         ref: pcre2-10.44
+         submodules: true
+         path: deps/pcre2
+     - name: checkout zlib
+       uses: actions/checkout@v7
+       with:
+         repository: madler/zlib
+         ref: v1.3.1
+         path: deps/zlib
+     - name: checkout jemalloc
+       uses: actions/checkout@v7
+       with:
+         repository: jemalloc/jemalloc
+         ref: 5.3.0
+         path: deps/jemalloc
+     - name: checkout libatomic_ops
+       uses: actions/checkout@v7
+       with:
+         repository: ivmai/libatomic_ops
+         ref: v7.8.2
+         path: deps/libatomic_ops
+     - name: prepare library configure scripts
+       run: |
+         (cd deps/pcre2 && ./autogen.sh)
+         test -f deps/pcre2/src/pcre2.h.generic
+         rm -rf deps/jemalloc/.git
+         printf '5.3.0-0-g54eaed1d8b56b1aa528be3bdd1877e59c56c90c7\n' > deps/jemalloc/VERSION
+         (cd deps/jemalloc && autoconf)
+         (cd deps/libatomic_ops && ./autogen.sh)
+     - name: build PIE tengine with source-built static libraries
+       run: |
+         ./configure \
+            --with-cc-opt="-fPIE" \
+            --with-ld-opt="-pie -Wl,-z,relro -Wl,-z,now" \
+            --with-http_ssl_module \
+            --with-http_v2_module \
+            --with-http_gzip_static_module \
+            --with-pcre=deps/pcre2 \
+            --with-pcre-jit \
+            --with-zlib=deps/zlib \
+            --with-jemalloc=deps/jemalloc \
+            --with-jemalloc-opt="-O3" \
+            --with-libatomic=deps/libatomic_ops
+         make -j"$(nproc)"
+         sudo make install
+     - name: verify PIE ELF type and static archive linkage
+       run: |
+         test -f deps/pcre2/.libs/libpcre2-8.a
+         test -f deps/zlib/libz.a
+         test -f deps/jemalloc/lib/libjemalloc_pic.a
+         test -f deps/libatomic_ops/build/lib/libatomic_ops.a
+         readelf -h /usr/local/tengine/sbin/tengine | grep -E 'Type:[[:space:]]+DYN'
+         if readelf -d /usr/local/tengine/sbin/tengine | grep -E 'NEEDED.*lib(pcre|z\.so|jemalloc|atomic_ops)'; then
+           echo "unexpected shared library dependency on a source-built library" >&2
+           exit 1
+         fi
+         /usr/local/tengine/sbin/tengine -V
+     - name: run functional tests against PIE binary
+       working-directory: tests/nginx-tests
+       env:
+         TEST_NGINX_BINARY: /usr/local/tengine/sbin/tengine
+       run: |
+         prove -v -Inginx-tests/lib \
+           tengine-tests/gzip_clear_etag.t \
+           tengine-tests/rewrite_capture_args.t \
+           tengine-tests/rewrite_overlap_captures.t \
+           nginx-tests/upstream_zone.t

@@ -2,7 +2,20 @@
 # Copyright (C) 2010-2015 Alibaba Group Holding Limited
 
 
-done=NO
+case "$NGX_CC_NAME" in
+
+    gcc | clang | icc)
+        if [ -n "$ngx_pic_opt" ]; then
+            JEMALLOC_OPT="$ngx_pic_opt${JEMALLOC_OPT:+ $JEMALLOC_OPT}"
+        fi
+    ;;
+
+esac
+
+ngx_jemalloc_opt=
+if [ -n "$JEMALLOC_OPT" ]; then
+    ngx_jemalloc_opt="EXTRA_CFLAGS=\"$JEMALLOC_OPT\""
+fi
 
 
 case "$NGX_PLATFORM" in
@@ -13,12 +26,12 @@ case "$NGX_PLATFORM" in
 $JEMALLOC/Makefile:	$NGX_MAKEFILE
 	cd $JEMALLOC \\
 	&& if [ -f Makefile ]; then \$(MAKE) distclean; fi \\
-	&& CC="\$(CC)" \\
+	&& CC="\$(CC)"${ngx_jemalloc_opt:+ $ngx_jemalloc_opt} \\
 	./configure
 
-$JEMALLOC/lib/libjemalloc.a:	$JEMALLOC/Makefile
+$JEMALLOC/lib/libjemalloc_pic.a:	$JEMALLOC/Makefile
 	cd $JEMALLOC \\
-	&& \$(MAKE)
+	&& \$(MAKE) lib/libjemalloc_pic.a
 
 END
 

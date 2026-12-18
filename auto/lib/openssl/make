@@ -59,6 +59,16 @@ END
             *)  ngx_prefix="$PWD/$OPENSSL/.openssl" ;;
         esac
 
+        case "$NGX_CC_NAME" in
+
+            gcc | clang | icc)
+                if [ -n "$ngx_pic_opt" ]; then
+                    OPENSSL_OPT="$ngx_pic_opt${OPENSSL_OPT:+ $OPENSSL_OPT}"
+                fi
+            ;;
+
+        esac
+
         cat << END                                            >> $NGX_MAKEFILE
 
 $OPENSSL/.openssl/include/openssl/ssl.h:	$NGX_MAKEFILE
