@@ -15,6 +15,13 @@ import unittest
 
 ROOT = Path(os.environ.get("TENGINE_TEST_SOURCE_ROOT", Path(__file__).resolve().parents[3]))
 
+# Generous subprocess timeouts (matching the other C-toolchain unit tests) so
+# transient CI runner VM pauses or cold disk/toolchain loads do not flake a
+# single compile/archive/link step while still bounding a genuine hang.
+CONFIGURE_TIMEOUT = 120
+TOOLCHAIN_TIMEOUT = 60
+RUN_TIMEOUT = 30
+
 # Every library directory under auto/lib/ that carries a `make` file. Adding a
 # new source-built dependency under auto/lib/<name>/make intentionally fails
 # test_all_source_library_make_rules_are_accounted_for until it is covered here.
@@ -265,20 +272,43 @@ EOF
         )
         return lib_dir
 
+    def run_cmd(
+        self,
+        cmd: list[str],
+        *,
+        timeout: int,
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        try:
+            return subprocess.run(
+                cmd,
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            output = exc.output
+            if isinstance(output, bytes):
+                output = output.decode("utf-8", errors="replace")
+            detail = f"\noutput:\n{output}" if output else ""
+            self.fail(f"command timed out after {timeout}s: {cmd}{detail}")
+
     def run_configure(self, tree: Path, args: list[str], extra_env: dict[str, str] | None = None) -> str:
         env = dict(os.environ, CC=self.cc)
         if extra_env:
             env.update(extra_env)
         else:
             env.pop("CFLAGS", None)
-        result = subprocess.run(
+        result = self.run_cmd(
             ["./configure", *args],
             cwd=tree,
             env=env,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=120,
+            timeout=CONFIGURE_TIMEOUT,
         )
         self.assertEqual(result.returncode, 0, result.stdout)
         return (tree / "objs/Makefile").read_text()
@@ -419,18 +449,19 @@ EOF
                 "extern const char *nonpic_ctrl_probe(int);\n"
                 "int main(void) { return nonpic_ctrl_probe(1)[0] == 0; }\n"
             )
-            subprocess.run(
+            compile_res = self.run_cmd(
                 [self.cc, "-O2", "-fno-pic", "-c", str(bad_c), "-o", str(bad_o)],
-                check=True,
-                timeout=15,
+                timeout=TOOLCHAIN_TIMEOUT,
             )
-            subprocess.run(["ar", "rcs", str(bad_a), str(bad_o)], check=True, timeout=15)
-            neg = subprocess.run(
+            self.assertEqual(compile_res.returncode, 0, compile_res.stdout)
+            ar_res = self.run_cmd(
+                ["ar", "rcs", str(bad_a), str(bad_o)],
+                timeout=TOOLCHAIN_TIMEOUT,
+            )
+            self.assertEqual(ar_res.returncode, 0, ar_res.stdout)
+            neg = self.run_cmd(
                 [self.cc, *pie_compile_flags, str(bad_main), str(bad_a), *pie_link_flags, "-o", str(bad_bin)],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                timeout=15,
+                timeout=TOOLCHAIN_TIMEOUT,
             )
             self.assertNotEqual(
                 neg.returncode,
@@ -480,14 +511,11 @@ EOF
             (tree_pcre1, f"{pcre1}/.libs/libpcre.a"),
         ]
         for build_tree, target in targets:
-            res = subprocess.run(
+            res = self.run_cmd(
                 ["make", "-f", "objs/Makefile", target],
                 cwd=build_tree,
                 env=dict(os.environ, CC=self.cc),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                timeout=30,
+                timeout=TOOLCHAIN_TIMEOUT,
             )
             self.assertEqual(res.returncode, 0, f"failed building {target}:\n{res.stdout}")
 
@@ -525,7 +553,7 @@ EOF
         calls = "\n    ".join(f"if (!{p}_probe(0)[0]) return 1;" for p in prefixes)
         driver_c.write_text(f"{decls}\nint main(void) {{\n    {calls}\n    return 0;\n}}\n")
 
-        link = subprocess.run(
+        link = self.run_cmd(
             [
                 self.cc,
                 *pie_compile_flags,
@@ -535,15 +563,12 @@ EOF
                 "-o",
                 str(driver_bin),
             ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=30,
+            timeout=TOOLCHAIN_TIMEOUT,
         )
         self.assertEqual(link.returncode, 0, f"PIE link failed:\n{link.stdout}")
 
-        run = subprocess.run([str(driver_bin)], capture_output=True, text=True, timeout=10)
-        self.assertEqual(run.returncode, 0)
+        run = self.run_cmd([str(driver_bin)], timeout=RUN_TIMEOUT)
+        self.assertEqual(run.returncode, 0, run.stdout)
 
 
 if __name__ == "__main__":
