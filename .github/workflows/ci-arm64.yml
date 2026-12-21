@@ -8,23 +8,32 @@ on:
 jobs:
   build-arm64:
     name: build arm64 (${{ matrix.compiler.compiler }})
-    runs-on: "ubuntu-24.04"
-    # run-on-arch-action caches its QEMU aarch64 image in GHCR when githubToken
-    # is set. Declare the scopes explicitly: with a read-only default token the
-    # cache push fails silently (the action swallows it) and every run rebuilds
-    # the base image from scratch.
+    # Native arm64 runner instead of QEMU emulation via run-on-arch-action:
+    # avoids host-side qemu/binfmt setup, GHCR image caching, and 5-10x
+    # emulation slowdown. docker.yml and package.yml use the same runner.
+    runs-on: "ubuntu-24.04-arm"
     permissions:
       contents: read
-      packages: write
     strategy:
       fail-fast: false
       matrix:
         compiler:
-         - { compiler: GNU,  CC: gcc,  CXX: g++}
-         - { compiler: LLVM, CC: clang, CXX: clang++}
+          - { compiler: GNU,  CC: gcc,  CXX: g++}
+          - { compiler: LLVM, CC: clang, CXX: clang++}
     steps:
       - name: Checkout Tengine
         uses: actions/checkout@v7
+
+      - name: get dependencies
+        run: |
+          .github/scripts/apt-harden.sh
+          sudo apt-get update -q
+          # libmaxminddb-dev: since nginx 1.31.7 the geoip modules also read
+          # MaxMind DB (MMDB) files, so arm64 compiles that path too.
+          sudo apt-get install -q -y \
+            make gcc g++ clang \
+            libgeoip-dev libmaxminddb-dev \
+            libpcre3 libpcre3-dev zlib1g-dev libssl-dev file
 
       - name: 'checkout luajit2'
         uses: actions/checkout@v7
@@ -34,69 +43,56 @@ jobs:
           ref: v2.1-20260724
           path: luajit2
 
+      - name: 'build luajit2'
+        working-directory: luajit2
+        run: |
+          make -j"$(nproc)"
+          sudo make install
+
       - name: Compile with ${{ matrix.compiler.compiler }}
-        uses: uraimo/run-on-arch-action@v3
-        with:
-          arch: aarch64
-          distro: ubuntu24.04
-          githubToken: ${{ github.token }}
-          dockerRunArgs: |
-            --volume "${PWD}:/tengine"
-          install: |
-            set -x
-            apt-get update -q -y
-            # libmaxminddb-dev: since nginx 1.31.7 the geoip modules also read
-            # MaxMind DB (MMDB) files, so arm64 compiles that path too.
-            apt-get install -q -y make gcc g++ clang libgd-dev libgeoip-dev libmaxminddb-dev libxslt1-dev libpcre3 libpcre3-dev liblua5.1-0-dev lua5.1 libperl-dev cpanminus libssl-dev file
-          run: |
-            set -x
-            cd /tengine
-            echo "Build luajit2"
-            cd luajit2
-            make -j4
-            make install
-            cd ..
-            echo "Build tengine"
-            export CC=${{ matrix.compiler.CC }}
-            export CXX=${{ matrix.compiler.CXX }}
-            export LUAJIT_LIB=/usr/local/lib
-            export LUAJIT_INC=/usr/local/include/luajit-2.1
-            ./configure \
-              --with-ld-opt="-Wl,-lpcre,-rpath,/usr/local/lib" \
-              --with-ipv6 \
-              --with-http_ssl_module \
-              --with-http_v2_module \
-              --with-http_addition_module \
-              --with-stream \
-              --with-stream_ssl_module \
-              --with-stream_realip_module \
-              --with-stream_geoip_module \
-              --with-stream_ssl_preread_module \
-              --with-stream_sni \
-              --add-module=./modules/ngx_backtrace_module \
-              --add-module=./modules/ngx_debug_pool \
-              --add-module=./modules/ngx_debug_timer \
-              --add-module=./modules/ngx_debug_conn \
-              --add-module=./modules/ngx_http_concat_module \
-              --add-module=./modules/ngx_http_footer_filter_module \
-              --add-module=./modules/ngx_http_lua_module \
-              --add-module=./modules/ngx_http_proxy_connect_module \
-              --add-module=./modules/ngx_http_reqstat_module \
-              --add-module=./modules/ngx_http_slice_module \
-              --add-module=./modules/ngx_http_sysguard_module \
-              --add-module=./modules/ngx_http_trim_filter_module \
-              --add-module=./modules/ngx_http_upstream_check_module \
-              --add-module=./modules/ngx_http_upstream_consistent_hash_module \
-              --add-module=./modules/ngx_http_upstream_dynamic_module \
-              --add-module=./modules/ngx_http_upstream_dyups_module \
-              --add-module=./modules/ngx_http_upstream_iwrr_module \
-              --add-module=./modules/ngx_http_upstream_keepalive_module \
-              --add-module=./modules/ngx_http_upstream_session_sticky_module \
-              --add-module=./modules/ngx_http_upstream_vnswrr_module \
-              --add-module=./modules/ngx_http_user_agent_module \
-              --add-module=./modules/ngx_multi_upstream_module \
-              --add-module=./modules/ngx_slab_stat \
-              --without-http_upstream_keepalive_module
-            make -j4
-            make install
-            file /usr/local/tengine/sbin/tengine | grep aarch64
+        env:
+          CC: ${{ matrix.compiler.CC }}
+          CXX: ${{ matrix.compiler.CXX }}
+          LUAJIT_LIB: /usr/local/lib
+          LUAJIT_INC: /usr/local/include/luajit-2.1
+        run: |
+          ./configure \
+            --with-ld-opt="-Wl,-lpcre,-rpath,/usr/local/lib" \
+            --with-ipv6 \
+            --with-http_ssl_module \
+            --with-http_v2_module \
+            --with-http_addition_module \
+            --with-stream \
+            --with-stream_ssl_module \
+            --with-stream_realip_module \
+            --with-stream_geoip_module \
+            --with-stream_ssl_preread_module \
+            --with-stream_sni \
+            --add-module=./modules/ngx_backtrace_module \
+            --add-module=./modules/ngx_debug_pool \
+            --add-module=./modules/ngx_debug_timer \
+            --add-module=./modules/ngx_debug_conn \
+            --add-module=./modules/ngx_http_concat_module \
+            --add-module=./modules/ngx_http_footer_filter_module \
+            --add-module=./modules/ngx_http_lua_module \
+            --add-module=./modules/ngx_http_proxy_connect_module \
+            --add-module=./modules/ngx_http_reqstat_module \
+            --add-module=./modules/ngx_http_slice_module \
+            --add-module=./modules/ngx_http_sysguard_module \
+            --add-module=./modules/ngx_http_trim_filter_module \
+            --add-module=./modules/ngx_http_upstream_check_module \
+            --add-module=./modules/ngx_http_upstream_consistent_hash_module \
+            --add-module=./modules/ngx_http_upstream_dynamic_module \
+            --add-module=./modules/ngx_http_upstream_dyups_module \
+            --add-module=./modules/ngx_http_upstream_iwrr_module \
+            --add-module=./modules/ngx_http_upstream_keepalive_module \
+            --add-module=./modules/ngx_http_upstream_session_sticky_module \
+            --add-module=./modules/ngx_http_upstream_vnswrr_module \
+            --add-module=./modules/ngx_http_user_agent_module \
+            --add-module=./modules/ngx_multi_upstream_module \
+            --add-module=./modules/ngx_slab_stat \
+            --without-http_upstream_keepalive_module
+          make -j"$(nproc)"
+          sudo make install
+          file /usr/local/tengine/sbin/tengine | grep aarch64
+          /usr/local/tengine/sbin/tengine -V
