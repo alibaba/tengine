@@ -15,6 +15,10 @@
 #define NGX_PIPE_STILL_NEEDED     0x02
 #endif
 
+#if (T_NGX_XQUIC)
+extern void ngx_xquic_add_reload_intercom_socket_event();
+#endif
+
 static void ngx_start_worker_processes(ngx_cycle_t *cycle, ngx_int_t n,
     ngx_int_t type);
 static void ngx_start_cache_manager_processes(ngx_cycle_t *cycle,
@@ -835,6 +839,10 @@ ngx_worker_process_cycle(ngx_cycle_t *cycle, void *data)
             if (!ngx_exiting) {
                 ngx_exiting = 1;
                 ngx_set_shutdown_timer(cycle);
+#if (T_NGX_XQUIC)
+                /* receive packets of old connections from new workers */
+                ngx_xquic_add_reload_intercom_socket_event();
+#endif
                 ngx_close_listening_sockets(cycle);
                 ngx_close_idle_connections(cycle);
                 ngx_event_process_posted(cycle, &ngx_posted_events);

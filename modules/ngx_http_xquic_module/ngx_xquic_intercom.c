@@ -249,7 +249,7 @@ ngx_xquic_intercom_worker_init_ctx(ngx_cycle_t *cycle, void *engine)
     /* Initialize xquic_ls to speed up the lookup of the listen struct when sending packets */
     ls = (ngx_listening_t *) cycle->listening.elts;
     for (i = 0; i < cycle->listening.nelts; i++) {
-        if (ls[i].reuseport && ls[i].xquic && ls[i].worker == ngx_worker) {
+        if (ls[i].xquic && (!ls[i].reuseport || ls[i].worker == ngx_worker)) {
             ngx_log_error(NGX_LOG_DEBUG, cycle->log, 0, "|xquic|listening:%p|worker:%d|",
                           &ls[i], ls[i].worker);
             lsp = ngx_array_push(&ctx->xquic_ls);
@@ -336,6 +336,9 @@ ngx_xquic_intercom_master_init_ctx(ngx_cycle_t *cycle)
     }
     i = 0;
     if (g_intercom_ctx) {
+        /* reload: new workers forward packets of old connections to old workers */
+        ngx_xquic_reload_flag = 1;
+
         if (ccf->worker_processes != g_intercom_ctx->worker_processes) {
             ngx_log_error(NGX_LOG_ERR, cycle->log, 0, 
                           "|xquic|reload worker_processes number error|before reload:%d, after reload:%d|",

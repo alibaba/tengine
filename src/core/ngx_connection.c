@@ -1109,6 +1109,13 @@ ngx_close_listening_sockets(ngx_cycle_t *cycle)
                 ngx_del_timer(c->read);
             }
 
+#if (T_NGX_XQUIC)
+            if (ls[i].xquic && ngx_process == NGX_PROCESS_WORKER) {
+                /* stop reading, but old connections still send via this fd */
+                continue;
+            }
+#endif
+
             ngx_free_connection(c);
 
             c->fd = (ngx_socket_t) -1;

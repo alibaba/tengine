@@ -1557,6 +1557,11 @@ ngx_http_xquic_module_init(ngx_cycle_t *cycle)
         return NGX_OK;
     }
     
+    if (ngx_test_config) {
+        /* do not take over the reload sockets of a running instance */
+        return NGX_OK;
+    }
+
     if (ngx_xquic_intercom_master_init_ctx(cycle) == NGX_ERROR) {
         ngx_log_error(NGX_LOG_ERR, cycle->log, 0, 
                 "|xquic|ngx_http_xquic_module_init intercom init error|");
