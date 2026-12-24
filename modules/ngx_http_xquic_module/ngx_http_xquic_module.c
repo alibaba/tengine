@@ -1298,6 +1298,69 @@ static ngx_int_t ngx_http_xquic_read_token_key_file(ngx_str_t *tk_file,
 }
 
 static char *
+ngx_http_xquic_check_intercom_paths(ngx_conf_t *cf,
+    ngx_http_xquic_main_conf_t *qmcf)
+{
+    ngx_http_xquic_main_conf_t  *old_qmcf;
+
+    if (qmcf->intercom_socket_path.len == 0
+        || qmcf->intercom_socket_path.len + NGX_INT32_LEN + 1
+           >= sizeof(((struct sockaddr_un *) 0)->sun_path))
+    {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "|xquic|xquic_intercom_socket_path is empty or too long "
+                           "(len=%uz, max=%uz): \"%V\"|",
+                           qmcf->intercom_socket_path.len,
+                           sizeof(((struct sockaddr_un *) 0)->sun_path)
+                           - NGX_INT32_LEN - 2,
+                           &qmcf->intercom_socket_path);
+        return NGX_CONF_ERROR;
+    }
+
+    if (qmcf->intercom_reload_socket_path.len == 0
+        || qmcf->intercom_reload_socket_path.len + NGX_INT32_LEN + 1
+           >= sizeof(((struct sockaddr_un *) 0)->sun_path))
+    {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "|xquic|xquic_intercom_reload_socket_path is empty or too long "
+                           "(len=%uz, max=%uz): \"%V\"|",
+                           qmcf->intercom_reload_socket_path.len,
+                           sizeof(((struct sockaddr_un *) 0)->sun_path)
+                           - NGX_INT32_LEN - 2,
+                           &qmcf->intercom_reload_socket_path);
+        return NGX_CONF_ERROR;
+    }
+
+    /*
+     * Reject reload-time changes to xquic_intercom_reload_socket_path during
+     * configuration parsing rather than init_module, where returning NGX_ERROR
+     * would cause ngx_init_cycle() to exit(1) the live master process.
+     */
+    if (cf->cycle->old_cycle && !ngx_is_init_cycle(cf->cycle->old_cycle)) {
+        old_qmcf = ngx_http_cycle_get_module_main_conf(cf->cycle->old_cycle,
+                                                       ngx_http_xquic_module);
+        if (old_qmcf != NULL
+            && old_qmcf->intercom_reload_socket_path.data != NULL
+            && (old_qmcf->intercom_reload_socket_path.len
+                    != qmcf->intercom_reload_socket_path.len
+                || ngx_strncmp(old_qmcf->intercom_reload_socket_path.data,
+                               qmcf->intercom_reload_socket_path.data,
+                               old_qmcf->intercom_reload_socket_path.len)
+                   != 0))
+        {
+            ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                               "|xquic|xquic_intercom_reload_socket_path cannot "
+                               "be changed across reload (before:\"%V\", after:\"%V\")|",
+                               &old_qmcf->intercom_reload_socket_path,
+                               &qmcf->intercom_reload_socket_path);
+            return NGX_CONF_ERROR;
+        }
+    }
+
+    return NGX_CONF_OK;
+}
+
+static char *
 ngx_http_xquic_init_main_conf(ngx_conf_t *cf, void *conf)
 {
     ngx_http_xquic_main_conf_t *qmcf = conf;
@@ -1370,31 +1433,7 @@ ngx_http_xquic_init_main_conf(ngx_conf_t *cf, void *conf)
         qmcf->intercom_reload_socket_path.len = sizeof(NGX_XQUIC_DEFAULT_RELOAD_SOCKET_PATH) - 1;
     }
 
-    if (qmcf->intercom_socket_path.len == 0
-        || qmcf->intercom_socket_path.len + NGX_INT32_LEN + 1
-           >= sizeof(((struct sockaddr_un *) 0)->sun_path))
-    {
-        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
-                           "|xquic|xquic_intercom_socket_path is empty or too long "
-                           "(len=%uz, max=%uz): \"%V\"|",
-                           qmcf->intercom_socket_path.len,
-                           sizeof(((struct sockaddr_un *) 0)->sun_path)
-                           - NGX_INT32_LEN - 2,
-                           &qmcf->intercom_socket_path);
-        return NGX_CONF_ERROR;
-    }
-
-    if (qmcf->intercom_reload_socket_path.len == 0
-        || qmcf->intercom_reload_socket_path.len + NGX_INT32_LEN + 1
-           >= sizeof(((struct sockaddr_un *) 0)->sun_path))
-    {
-        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
-                           "|xquic|xquic_intercom_reload_socket_path is empty or too long "
-                           "(len=%uz, max=%uz): \"%V\"|",
-                           qmcf->intercom_reload_socket_path.len,
-                           sizeof(((struct sockaddr_un *) 0)->sun_path)
-                           - NGX_INT32_LEN - 2,
-                           &qmcf->intercom_reload_socket_path);
+    if (ngx_http_xquic_check_intercom_paths(cf, qmcf) != NGX_CONF_OK) {
         return NGX_CONF_ERROR;
     }
 

@@ -127,6 +127,10 @@ def build_extracted_inc(sources):
         ),
         extract_function(
             xquic_mod,
+            r"^static char \*\nngx_http_xquic_check_intercom_paths\(",
+        ),
+        extract_function(
+            xquic_mod,
             r"^static ngx_int_t\nngx_http_xquic_module_init\(",
         ),
         extract_function(
@@ -265,24 +269,29 @@ def check_master_worker_wiring(sources):
         sources["xquic_mod"],
         r"^static char \*\nngx_http_xquic_init_main_conf\(",
     )
-    sun_checks = re.findall(
-        r"intercom_(?:reload_)?socket_path\.len\s*\+\s*NGX_INT32_LEN\s*\+\s*1\s*"
-        r">=\s*sizeof\(\(\(struct sockaddr_un \*\) 0\)->sun_path\)",
-        init_conf_fn,
-    )
-    if len(sun_checks) != 2:
+    if "ngx_http_xquic_check_intercom_paths(cf, qmcf)" not in init_conf_fn:
         raise AssertionError(
-            "ngx_http_xquic_init_main_conf must validate intercom socket paths against sun_path"
+            "ngx_http_xquic_init_main_conf must invoke ngx_http_xquic_check_intercom_paths()"
         )
     master_init_fn = extract_function(
         sources["intercom"],
         r"^ngx_int_t[ \t]*\nngx_xquic_intercom_master_init_ctx\(",
     )
     if not re.search(
-        r"if\s*\(\s*g_intercom_ctx->reload_socket_path\.len", master_init_fn
+        r"g_intercom_ctx\s*&&\s*\(\s*g_intercom_ctx->reload_socket_path\.len",
+        master_init_fn,
     ):
         raise AssertionError(
-            "ngx_xquic_intercom_master_init_ctx must guard reload_socket_path changes across reload"
+            "ngx_xquic_intercom_master_init_ctx must preserve bound reload_socket_path as fallback"
+        )
+    fallback_m = re.search(
+        r"if\s*\(\s*g_intercom_ctx\s*&&\s*\(\s*g_intercom_ctx->reload_socket_path\.len.*?ctx->reload_socket_path\.len",
+        master_init_fn,
+        re.DOTALL,
+    )
+    if not fallback_m or "return NGX_ERROR" in fallback_m.group(0):
+        raise AssertionError(
+            "init_module fallback must not return NGX_ERROR on reload path mismatch (would exit(1) master)"
         )
     raw_sun_copies = re.findall(r"ngx_memcpy\([^;]*sun_path", sources["intercom"])
     if len(raw_sun_copies) != 1:
@@ -327,23 +336,23 @@ class TestXquicReloadUnit(unittest.TestCase):
                 "            /* omitted */",
             ),
             (
-                "init_main_conf omits sun_path length check",
+                "init_main_conf omits ngx_http_xquic_check_intercom_paths call",
                 "xquic_mod",
-                "    if (qmcf->intercom_reload_socket_path.len == 0\n"
-                "        || qmcf->intercom_reload_socket_path.len + NGX_INT32_LEN + 1\n"
-                "           >= sizeof(((struct sockaddr_un *) 0)->sun_path))",
-                "    if (0)",
+                "    if (ngx_http_xquic_check_intercom_paths(cf, qmcf) != NGX_CONF_OK) {\n"
+                "        return NGX_CONF_ERROR;\n"
+                "    }",
+                "    /* omitted */",
             ),
             (
-                "master_init_ctx omits reload_socket_path change guard",
+                "master_init_ctx returns fatal NGX_ERROR on reload path mismatch",
                 "intercom",
-                "        if (g_intercom_ctx->reload_socket_path.len\n"
-                "                != qmcf->intercom_reload_socket_path.len\n"
-                "            || ngx_strncmp(g_intercom_ctx->reload_socket_path.data,\n"
-                "                           qmcf->intercom_reload_socket_path.data,\n"
-                "                           qmcf->intercom_reload_socket_path.len)\n"
-                "               != 0)",
-                "        if (0)",
+                "        ngx_log_error(NGX_LOG_ERR, cycle->log, 0,\n"
+                "                      \"|xquic|xquic_intercom_reload_socket_path changed across \"\n"
+                "                      \"reload, keeping existing path|before:%V, after:%V|\",\n"
+                "                      &g_intercom_ctx->reload_socket_path,\n"
+                "                      &qmcf->intercom_reload_socket_path);",
+                "        ngx_log_error(NGX_LOG_EMERG, cycle->log, 0, \"changed\");\n"
+                "        return NGX_ERROR;",
             ),
         ]
         for label, key, old, new in wiring_omissions:
@@ -476,6 +485,20 @@ class TestXquicReloadUnit(unittest.TestCase):
                 "v3_stream",
                 "        if (!h3c->connection->error) {",
                 "        if (0 && !h3c->connection->error) {",
+            ),
+            (
+                "ngx_http_xquic_check_intercom_paths omits sun_path length check",
+                "xquic_mod",
+                "    if (qmcf->intercom_reload_socket_path.len == 0\n"
+                "        || qmcf->intercom_reload_socket_path.len + NGX_INT32_LEN + 1\n"
+                "           >= sizeof(((struct sockaddr_un *) 0)->sun_path))",
+                "    if (0)",
+            ),
+            (
+                "ngx_http_xquic_check_intercom_paths omits reload path change check",
+                "xquic_mod",
+                "    if (cf->cycle->old_cycle && !ngx_is_init_cycle(cf->cycle->old_cycle)) {",
+                "    if (0 && cf->cycle->old_cycle && !ngx_is_init_cycle(cf->cycle->old_cycle)) {",
             ),
         ]
 

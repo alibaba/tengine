@@ -331,6 +331,41 @@ ngx_xquic_intercom_master_init_ctx(ngx_cycle_t *cycle)
 
     ctx->pool = pool;
     ctx->worker_processes = ccf->worker_processes;
+
+    if (g_intercom_ctx
+        && (g_intercom_ctx->reload_socket_path.len
+                != qmcf->intercom_reload_socket_path.len
+            || ngx_strncmp(g_intercom_ctx->reload_socket_path.data,
+                           qmcf->intercom_reload_socket_path.data,
+                           qmcf->intercom_reload_socket_path.len)
+               != 0))
+    {
+        u_char  *kept;
+
+        /*
+         * Reload-time path changes are normally rejected in init_main_conf;
+         * if reached here as a fallback (e.g. old_cycle lacked http {}), keep
+         * using the already-bound path rather than returning NGX_ERROR, which
+         * would cause ngx_init_modules() to exit(1) the live master process.
+         */
+        ngx_log_error(NGX_LOG_ERR, cycle->log, 0,
+                      "|xquic|xquic_intercom_reload_socket_path changed across "
+                      "reload, keeping existing path|before:%V, after:%V|",
+                      &g_intercom_ctx->reload_socket_path,
+                      &qmcf->intercom_reload_socket_path);
+
+        kept = ngx_pnalloc(cycle->pool,
+                           g_intercom_ctx->reload_socket_path.len + 1);
+        if (kept != NULL) {
+            ngx_memcpy(kept, g_intercom_ctx->reload_socket_path.data,
+                       g_intercom_ctx->reload_socket_path.len);
+            kept[g_intercom_ctx->reload_socket_path.len] = '\0';
+            qmcf->intercom_reload_socket_path.data = kept;
+            qmcf->intercom_reload_socket_path.len =
+                g_intercom_ctx->reload_socket_path.len;
+        }
+    }
+
     ctx->reload_socket_path.len = qmcf->intercom_reload_socket_path.len;
     ctx->reload_socket_path.data = ngx_pnalloc(pool, qmcf->intercom_reload_socket_path.len + 1);
     if (ctx->reload_socket_path.data == NULL) {
@@ -368,21 +403,6 @@ ngx_xquic_intercom_master_init_ctx(ngx_cycle_t *cycle)
     }
     i = 0;
     if (g_intercom_ctx) {
-        if (g_intercom_ctx->reload_socket_path.len
-                != qmcf->intercom_reload_socket_path.len
-            || ngx_strncmp(g_intercom_ctx->reload_socket_path.data,
-                           qmcf->intercom_reload_socket_path.data,
-                           qmcf->intercom_reload_socket_path.len)
-               != 0)
-        {
-            ngx_log_error(NGX_LOG_EMERG, cycle->log, 0,
-                          "|xquic|xquic_intercom_reload_socket_path cannot be "
-                          "changed across reload|before:%V, after:%V|",
-                          &g_intercom_ctx->reload_socket_path,
-                          &qmcf->intercom_reload_socket_path);
-            ngx_destroy_pool(pool);
-            return NGX_ERROR;
-        }
         if (ccf->worker_processes != g_intercom_ctx->worker_processes) {
             ngx_log_error(NGX_LOG_ERR, cycle->log, 0, 
                           "|xquic|reload worker_processes number error|before reload:%d, after reload:%d|",

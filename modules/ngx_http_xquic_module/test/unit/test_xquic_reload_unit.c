@@ -99,12 +99,17 @@
 #define NGX_HTTP_CONNECTION_CLOSE  1
 #define NGX_HTTP_INTERNAL_SERVER_ERROR 500
 #define NGX_TCP_NODELAY_DISABLED   1
+#define NGX_INT32_LEN              (sizeof("-2147483648") - 1)
+#define NGX_CONF_OK                NULL
+#define NGX_CONF_ERROR             (void *) -1
 
 #define ngx_strlen(s)              strlen((const char *) (s))
+#define ngx_strncmp(s1, s2, n)     strncmp((const char *) (s1), (const char *) (s2), (n))
 #define ngx_memcpy(dst, src, n)    memcpy((dst), (src), (n))
 #define ngx_str_set(str, text)                                                \
     (str)->len = sizeof(text) - 1; (str)->data = (u_char *) text
 #define ngx_http_xquic_index(qmcf, sid) ((void) (qmcf), (ngx_uint_t) ((sid) & 7))
+#define ngx_is_init_cycle(cycle)   ((cycle)->conf_ctx == NULL)
 
 #define NGX_ESRCH                  ESRCH
 #define ngx_errno                  errno
@@ -202,7 +207,13 @@ struct ngx_cycle_s {
     ngx_pool_t     *pool;
     ngx_log_t      *log;
     ngx_array_t     listening;
+    ngx_cycle_t    *old_cycle;
 };
+
+typedef struct {
+    ngx_cycle_t    *cycle;
+    ngx_log_t      *log;
+} ngx_conf_t;
 
 typedef struct {
     ngx_int_t   worker_processes;
@@ -324,6 +335,8 @@ struct ngx_http_v3_stream_s {
 
 typedef struct {
     xqc_engine_t *xquic_engine;
+    ngx_str_t     intercom_socket_path;
+    ngx_str_t     intercom_reload_socket_path;
 } ngx_http_xquic_main_conf_t;
 
 typedef struct {
@@ -391,6 +404,7 @@ static volatile ngx_cycle_t *ngx_cycle = &g_cycle;
 static ngx_core_conf_t            g_ccf;
 static xqc_engine_t               g_engine;
 static ngx_http_xquic_main_conf_t g_qmcf;
+static ngx_http_xquic_main_conf_t *g_old_qmcf = NULL;
 static int                        ngx_core_module = 0;
 static int                        ngx_http_core_module = 0;
 static int                        ngx_http_xquic_module = 0;
@@ -461,7 +475,7 @@ static ngx_signal_t signals[] = {
 #define ngx_http_get_module_srv_conf(r, module) \
     ((void) (r), (void) (module), &g_cscf)
 #define ngx_http_cycle_get_module_main_conf(cycle, module) \
-    ((void) (cycle), (void) (module), &g_qmcf)
+    ((void) (module), ((cycle) == &g_cycle ? &g_qmcf : g_old_qmcf))
 #define ngx_memzero(buf, n)            memset((buf), 0, (n))
 #define ngx_time()                     (g_now_sec)
 
@@ -471,6 +485,16 @@ ngx_log_error(ngx_uint_t level, ngx_log_t *log, ngx_err_t err,
 {
     (void) level;
     (void) log;
+    (void) err;
+    (void) fmt;
+}
+
+static void
+ngx_conf_log_error(ngx_uint_t level, ngx_conf_t *cf, ngx_err_t err,
+    const char *fmt, ...)
+{
+    (void) level;
+    (void) cf;
     (void) err;
     (void) fmt;
 }
@@ -887,7 +911,9 @@ reset_state(void)
 
     memset(&g_ccf, 0, sizeof(g_ccf));
     g_ccf.worker_processes = 2;
+    memset(&g_qmcf, 0, sizeof(g_qmcf));
     g_qmcf.xquic_engine = &g_engine;
+    g_old_qmcf = NULL;
 
     ngx_http_xquic_main_conf = NULL;
     g_intercom_ctx = NULL;
@@ -1541,6 +1567,75 @@ test_v3_create_stream_resets_transient_close_and_idle(void)
     CHECK(g_delete_posted_event_calls == 0);
 }
 
+/* ---- Test 10: config-stage validation of intercom paths & reload change ---- */
+static void
+test_check_intercom_paths_config_stage(void)
+{
+    ngx_conf_t                 cf;
+    ngx_cycle_t                old_cycle;
+    ngx_http_xquic_main_conf_t qmcf;
+    ngx_http_xquic_main_conf_t old_qmcf;
+    u_char                     long_path[256];
+    void                     **fake_conf_ctx[1] = { NULL };
+    size_t                     max_prefix;
+
+    reset_state();
+    memset(&cf, 0, sizeof(cf));
+    memset(&old_cycle, 0, sizeof(old_cycle));
+    memset(&qmcf, 0, sizeof(qmcf));
+    memset(&old_qmcf, 0, sizeof(old_qmcf));
+
+    cf.cycle = &g_cycle;
+    cf.log = &g_log;
+
+    max_prefix = sizeof(((struct sockaddr_un *) 0)->sun_path)
+                 - NGX_INT32_LEN - 2;
+
+    /* Valid startup configuration (old_cycle == NULL) succeeds. */
+    ngx_str_set(&qmcf.intercom_socket_path, "/tmp/xq/xi");
+    ngx_str_set(&qmcf.intercom_reload_socket_path, "/tmp/xq/xr");
+    CHECK(ngx_http_xquic_check_intercom_paths(&cf, &qmcf) == NGX_CONF_OK);
+
+    /* Empty intercom_socket_path is rejected. */
+    qmcf.intercom_socket_path.len = 0;
+    CHECK(ngx_http_xquic_check_intercom_paths(&cf, &qmcf) == NGX_CONF_ERROR);
+
+    /* Overlong intercom_socket_path (max_prefix + 1) is rejected. */
+    memset(long_path, 'x', max_prefix + 1);
+    long_path[max_prefix + 1] = '\0';
+    qmcf.intercom_socket_path.data = long_path;
+    qmcf.intercom_socket_path.len = max_prefix + 1;
+    CHECK(ngx_http_xquic_check_intercom_paths(&cf, &qmcf) == NGX_CONF_ERROR);
+
+    /* Overlong intercom_reload_socket_path (max_prefix + 1) is rejected. */
+    ngx_str_set(&qmcf.intercom_socket_path, "/tmp/xq/xi");
+    qmcf.intercom_reload_socket_path.data = long_path;
+    qmcf.intercom_reload_socket_path.len = max_prefix + 1;
+    CHECK(ngx_http_xquic_check_intercom_paths(&cf, &qmcf) == NGX_CONF_ERROR);
+
+    /* Initial startup with init_cycle (old_cycle.conf_ctx == NULL) succeeds. */
+    ngx_str_set(&qmcf.intercom_reload_socket_path, "/tmp/xq/xr");
+    g_cycle.old_cycle = &old_cycle;
+    old_cycle.conf_ctx = NULL;
+    g_old_qmcf = &old_qmcf;
+    ngx_str_set(&old_qmcf.intercom_reload_socket_path, "/tmp/old/xr");
+    CHECK(ngx_http_xquic_check_intercom_paths(&cf, &qmcf) == NGX_CONF_OK);
+
+    /* Live reload with unchanged reload path succeeds. */
+    old_cycle.conf_ctx = (void ****) fake_conf_ctx;
+    ngx_str_set(&old_qmcf.intercom_reload_socket_path, "/tmp/xq/xr");
+    CHECK(ngx_http_xquic_check_intercom_paths(&cf, &qmcf) == NGX_CONF_OK);
+
+    /* Live reload changing xquic_intercom_reload_socket_path fails cleanly in
+     * config parsing (NGX_CONF_ERROR) instead of exit(1) inside init_module. */
+    ngx_str_set(&old_qmcf.intercom_reload_socket_path, "/tmp/old/xr");
+    CHECK(ngx_http_xquic_check_intercom_paths(&cf, &qmcf) == NGX_CONF_ERROR);
+
+    /* Live reload when old_cycle had no http {} block (old_qmcf == NULL) succeeds. */
+    g_old_qmcf = NULL;
+    CHECK(ngx_http_xquic_check_intercom_paths(&cf, &qmcf) == NGX_CONF_OK);
+}
+
 int
 main(void)
 {
@@ -1553,6 +1648,7 @@ main(void)
     test_packet_dispatch_and_cross_gen_pid_guard();
     test_intercom_sun_path_bounds();
     test_v3_create_stream_resets_transient_close_and_idle();
+    test_check_intercom_paths_config_stage();
 
     if (g_failures != 0) {
         fprintf(stderr, "%d test assertion(s) failed\n", g_failures);
