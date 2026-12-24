@@ -426,6 +426,12 @@ class TestXquicReloadUnit(unittest.TestCase):
                 "                && ls[i].worker == ngx_worker)",
             ),
             (
+                "ngx_close_listening_sockets passes NGX_CLOSE_EVENT on retained xquic fd",
+                "connection",
+                "                        ngx_del_event(c->read, NGX_READ_EVENT, 0);",
+                "                        ngx_del_event(c->read, NGX_READ_EVENT, NGX_CLOSE_EVENT);",
+            ),
+            (
                 "ngx_xquic_intercom_exit skips reload_conn event deletion",
                 "intercom",
                 "            if (g_intercom_ctx->reload_conn->read\n"

@@ -1237,11 +1237,16 @@ test_close_listening_sockets_preserves_xquic_fds(void)
     CHECK(ls[3].fd == -1);
     CHECK(fd_was_closed(53) == 1);
 
-    /* Non-epoll (kqueue/select) uses NGX_CLOSE_EVENT when deleting read event. */
+    /*
+     * Non-epoll (kqueue/devpoll/eventport) must also pass flags == 0 (never
+     * NGX_CLOSE_EVENT) when keeping ls[0].fd open, otherwise kqueue skips
+     * EV_DELETE and the shutting-down worker keeps accepting packets on ls->fd.
+     */
     reset_state();
     ngx_process = NGX_PROCESS_WORKER;
     ngx_worker = 0;
     ngx_event_flags = 0;
+    g_last_del_event_flags = 999;
     memset(ls, 0, sizeof(ls));
     memset(conn, 0, sizeof(conn));
     memset(rev, 0, sizeof(rev));
@@ -1254,7 +1259,7 @@ test_close_listening_sockets_preserves_xquic_fds(void)
     ngx_close_listening_sockets(&g_cycle);
     CHECK(ls[0].fd == 55);
     CHECK(rev[0].active == 0);
-    CHECK(g_last_del_event_flags == NGX_CLOSE_EVENT);
+    CHECK(g_last_del_event_flags == 0);
 
     /* Fallback ngx_http_xquic_close_reuseport_fd closes retained non-reuseport fd. */
     g_cycle.listening.nelts = 1;

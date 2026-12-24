@@ -1090,12 +1090,12 @@ ngx_close_listening_sockets(ngx_cycle_t *cycle)
                 c = ls[i].connection;
                 if (c && c->read) {
                     if (c->read->active) {
-                        if (ngx_event_flags & NGX_USE_EPOLL_EVENT) {
-                            ngx_del_event(c->read, NGX_READ_EVENT, 0);
-                        } else {
-                            ngx_del_event(c->read, NGX_READ_EVENT,
-                                          NGX_CLOSE_EVENT);
-                        }
+                        /*
+                         * Pass 0 (never NGX_CLOSE_EVENT): ls[i].fd stays open
+                         * below so kqueue/devpoll/eventport must explicitly
+                         * remove the read filter from the kernel event queue.
+                         */
+                        ngx_del_event(c->read, NGX_READ_EVENT, 0);
                     }
 
                     if (c->read->timer_set) {

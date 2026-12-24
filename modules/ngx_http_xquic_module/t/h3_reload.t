@@ -134,7 +134,7 @@ $master_pid =~ s/\s+//g;
 my %old_pids = map { $_ => 1 } get_child_pids($master_pid);
 diag("master pid: $master_pid, initial worker pids: " . join(', ', sort keys %old_pids));
 
-# 2-3) `tengine -t` must succeed and preserve the running reload socket inode.
+# 2-4) `tengine -t` must succeed and preserve the running reload socket inode.
 my $reload_sock0 = "$d/xr#0";
 my $ino_before = -e $reload_sock0 ? (stat($reload_sock0))[1] : undef;
 
@@ -151,23 +151,32 @@ is($ino_after, $ino_before,
 
 ###############################################################################
 
-# 4-8) End-to-end in-flight HTTP/3 download across `tengine -t` + reload.
+# 5-8) End-to-end in-flight HTTP/3 download across `tengine -t` + reload.
 
 SKIP: {
     skip 'test_client not available', 4 unless $has_test_client;
 
     my $udp_port = port(8991);
     my $cli_log = "$d/h3_reload_client.log";
+    my $dl_file = "$d/big.downloaded";
 
     my $cli_pid = fork();
     die "Unable to fork test_client: $!\n" unless defined $cli_pid;
     if ($cli_pid == 0) {
+        chdir($d) or exit 125;
         open(STDOUT, '>', $cli_log) or exit 126;
         open(STDERR, '>&', \*STDOUT) or exit 126;
+        # Pass -G (GET; test_client defaults to POST with a 1 MB body, which
+        # static file locations reject with 405), -1 (force 1-RTT instead of
+        # reusing stale session/token files), and -w so test_client flushes
+        # received body chunks immediately to big.downloaded.
         exec($test_client,
              '-a', '127.0.0.1',
              '-p', $udp_port,
-             '-t', '25',
+             '-G',
+             '-1',
+             '-w', 'big.downloaded',
+             '-t', '10',
              '-V', '1',
              '-l', 'e',
              '-u', 'https://localhost/big',
@@ -175,23 +184,26 @@ SKIP: {
             or exit 127;
     }
 
-    # Confirm the QUIC connection is actively serving /big on an old worker
-    # BEFORE triggering reload by watching nginx's immediately-flushed error.log
-    # (avoids glibc stdout block-buffering on redirected $cli_log).
+    # Wait until test_client has flushed the first body chunk of /big (test_client
+    # calls fflush() after every fwrite() under -w), proving the GET stream is
+    # actively mid-download on an old worker before triggering reload.
     my $established = 0;
+    my $bytes_before_reload = 0;
     for (1 .. 50) {
-        my $cur_err = $t->read_file('error.log');
-        if ($cur_err =~ /\|init connection\|/) {
+        if (-f $dl_file && (-s $dl_file || 0) > 0) {
+            $bytes_before_reload = -s $dl_file;
             $established = 1;
             last;
         }
         select(undef, undef, undef, 0.1);
     }
-    ok($established, 'in-flight HTTP/3 connection established on old worker before reload');
+    ok($established && $bytes_before_reload < $payload_size,
+       'in-flight HTTP/3 connection established on old worker before reload')
+        or diag("established=$established, bytes_before_reload=$bytes_before_reload");
 
     # Confirm download is still running when we test config and reload.
     my $still_running = (waitpid($cli_pid, WNOHANG) == 0);
-    diag("download still in flight at reload: $still_running");
+    diag("download still in flight at reload: $still_running, bytes_before_reload=$bytes_before_reload");
 
     my $pre_reload_t = `$test_cmd`;
     my $pre_reload_rc = $? >> 8;
@@ -219,20 +231,27 @@ SKIP: {
     my $out = -f $cli_log ? slurp_file($cli_log) : '';
     my ($recv_size) = ($out =~ /recv_body_size:(\d+)/);
     my ($srv_pid)   = ($out =~ /x-worker-pid\s*=\s*(\d+)/i);
+    my $dl_size     = -f $dl_file ? (-s $dl_file) : 0;
     diag("in-flight /big recv_body_size=" . (defined $recv_size ? $recv_size : 'undef')
+         . ", dl_size=$dl_size"
          . ", worker_pid=" . (defined $srv_pid ? $srv_pid : 'undef'));
 
-    ok($still_running && defined $recv_size && $recv_size == $payload_size,
+    ok($still_running
+       && $out =~ /:status = 200/
+       && defined $recv_size && $recv_size == $payload_size
+       && $dl_size == $payload_size
+       && slurp_file($dl_file) eq ('A' x $payload_size),
        "in-flight HTTP/3 download completed all $payload_size bytes across reload")
         or diag("test_client output:\n$out");
 
     ok(defined $srv_pid && (!%old_pids || $old_pids{$srv_pid}),
        'in-flight HTTP/3 download was served by the original old worker')
-        or diag("worker_pid=$srv_pid; old pids: " . join(', ', keys %old_pids));
+        or diag("worker_pid=" . (defined $srv_pid ? $srv_pid : 'undef')
+                . "; old pids: " . join(', ', keys %old_pids));
 
     # Fresh HTTP/3 request after reload must succeed on a new worker.
-    my $fresh_cmd = sh_quote($test_client)
-        . " -a 127.0.0.1 -p $udp_port -u https://localhost/ -h localhost"
+    my $fresh_cmd = 'cd ' . sh_quote($d) . ' && ' . sh_quote($test_client)
+        . " -a 127.0.0.1 -p $udp_port -G -1 -u https://localhost/ -h localhost"
         . " -l e -V 1 -t 5 2>&1";
     my $fresh_out = `$fresh_cmd`;
     my ($fresh_pid) = ($fresh_out =~ /x-worker-pid\s*=\s*(\d+)/i);
