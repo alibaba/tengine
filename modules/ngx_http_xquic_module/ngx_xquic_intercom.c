@@ -275,7 +275,7 @@ ngx_xquic_intercom_worker_init_ctx(ngx_cycle_t *cycle, void *engine)
 ngx_int_t 
 ngx_xquic_intercom_master_init_ctx(ngx_cycle_t *cycle)
 {
-    ngx_int_t                    i;
+    ngx_int_t                    i, j;
     ngx_pool_t                  *pool;
     ngx_xquic_intercom_ctx_t    *ctx;
     ngx_core_conf_t             *ccf;
@@ -350,6 +350,14 @@ ngx_xquic_intercom_master_init_ctx(ngx_cycle_t *cycle)
          */
         i = ngx_min(ccf->worker_processes, g_intercom_ctx->worker_processes);
         ngx_memcpy(ctx->reload_sock, g_intercom_ctx->reload_sock, i * sizeof(ngx_socket_t));
+        for (j = i; j < g_intercom_ctx->worker_processes; j++) {
+            if (g_intercom_ctx->reload_sock[j] != (ngx_socket_t) -1
+                && g_intercom_ctx->reload_sock[j] != 0)
+            {
+                ngx_close_socket(g_intercom_ctx->reload_sock[j]);
+                g_intercom_ctx->reload_sock[j] = (ngx_socket_t) -1;
+            }
+        }
     }
 
     mode_t mode = (S_IRWXU | S_IRWXG | S_IROTH | S_IXOTH);
@@ -472,11 +480,45 @@ ngx_xquic_intercom_init(ngx_cycle_t *cycle, void *engine)
 
 
 void
+ngx_xquic_close_listening(ngx_listening_t *ls, ngx_log_t *log)
+{
+    ngx_connection_t  *c;
+
+    if (ls == NULL || ls->fd == (ngx_socket_t) -1) {
+        return;
+    }
+
+    c = ls->connection;
+    if (c) {
+        if (c->read && c->read->active) {
+            if (ngx_event_flags & NGX_USE_EPOLL_EVENT) {
+                ngx_del_event(c->read, NGX_READ_EVENT, 0);
+            } else {
+                ngx_del_event(c->read, NGX_READ_EVENT, NGX_CLOSE_EVENT);
+            }
+        }
+        if (c->read && c->read->timer_set) {
+            ngx_del_timer(c->read);
+        }
+        ngx_free_connection(c);
+        c->fd = (ngx_socket_t) -1;
+        ls->connection = NULL;
+    }
+
+    if (ngx_close_socket(ls->fd) == -1) {
+        ngx_log_error(NGX_LOG_EMERG, log, ngx_socket_errno,
+                      "|xquic|close fd failed, fd: %d, addr: %V|",
+                      ls->fd, &ls->addr_text);
+    }
+    ls->fd = (ngx_socket_t) -1;
+}
+
+
+void
 ngx_xquic_intercom_exit(void)
 {
-    ngx_uint_t         i;
-    ngx_listening_t   *ls, **lsp;
-    ngx_connection_t  *c;
+    ngx_uint_t        i;
+    ngx_listening_t **lsp;
 
     if (g_intercom_ctx) {
         if (g_intercom_ctx->connection) {
@@ -496,33 +538,7 @@ ngx_xquic_intercom_exit(void)
         }
         lsp = (ngx_listening_t **) g_intercom_ctx->xquic_ls.elts;
         for (i = 0; i < g_intercom_ctx->xquic_ls.nelts; i++) {
-            ls = lsp[i];
-            if (ls == NULL || ls->fd == (ngx_socket_t) -1) {
-                continue;
-            }
-            c = ls->connection;
-            if (c) {
-                if (c->read && c->read->active) {
-                    if (ngx_event_flags & NGX_USE_EPOLL_EVENT) {
-                        ngx_del_event(c->read, NGX_READ_EVENT, 0);
-                    } else {
-                        ngx_del_event(c->read, NGX_READ_EVENT, NGX_CLOSE_EVENT);
-                    }
-                }
-                if (c->read && c->read->timer_set) {
-                    ngx_del_timer(c->read);
-                }
-                ngx_free_connection(c);
-                c->fd = (ngx_socket_t) -1;
-                ls->connection = NULL;
-            }
-            if (ngx_close_socket(ls->fd) == -1) {
-                ngx_log_error(NGX_LOG_EMERG, g_intercom_ctx->log,
-                              ngx_socket_errno,
-                              "|xquic|close fd failed, fd: %d, addr: %V|",
-                              ls->fd, &ls->addr_text);
-            }
-            ls->fd = (ngx_socket_t) -1;
+            ngx_xquic_close_listening(lsp[i], g_intercom_ctx->log);
         }
         ngx_destroy_pool(g_intercom_ctx->pool);
         g_intercom_ctx = NULL;

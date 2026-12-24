@@ -25,7 +25,7 @@
 #define NGX_CMD_UNBIND_XDP     7
 #endif
 #if (T_NGX_XQUIC)
-#define NGX_CMD_RECONF         8
+#define NGX_CMD_XQUIC_PRERELOAD  8
 #endif
 
 

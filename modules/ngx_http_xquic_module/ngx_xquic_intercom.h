@@ -30,6 +30,7 @@ typedef struct {
 
 
 ngx_int_t ngx_xquic_intercom_init(ngx_cycle_t *cycle, void *engine);
+void ngx_xquic_close_listening(ngx_listening_t *ls, ngx_log_t *log);
 void ngx_xquic_intercom_exit(void);
 
 void ngx_xquic_intercom_send(ngx_int_t worker_num, ngx_xquic_recv_packet_t *packet,

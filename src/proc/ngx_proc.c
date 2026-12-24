@@ -690,6 +690,11 @@ ngx_procs_channel_handler(ngx_event_t *ev)
             ngx_pipe_broken_action(ev->log, ch.pid, 0);
             break;
 #endif
+#if (T_NGX_XQUIC)
+        case NGX_CMD_XQUIC_PRERELOAD:
+            /* XQUIC reload intercom belongs only to HTTP worker processes. */
+            break;
+#endif
         }
     }
 }

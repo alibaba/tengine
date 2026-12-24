@@ -51,6 +51,7 @@ struct ngx_http_xquic_connection_s {
     xqc_cid_t                       dcid;
 
     ngx_uint_t                      processing;
+    ngx_uint_t                      active_streams;
 
     ngx_uint_t                      streams_cnt;
 
@@ -180,6 +181,10 @@ ngx_http_xquic_connection_t * ngx_http_v3_create_connection(ngx_connection_t *lc
 
 void ngx_http_v3_finalize_connection(ngx_http_xquic_connection_t *h3c,
     ngx_uint_t status);
+
+void ngx_http_xquic_close_connection(ngx_connection_t *c);
+
+void ngx_http_v3_check_idle_and_exit(ngx_http_xquic_connection_t *h3c);
 
 void ngx_http_v3_connection_error(ngx_http_xquic_connection_t *qc, 
     ngx_uint_t err, const char *err_details);

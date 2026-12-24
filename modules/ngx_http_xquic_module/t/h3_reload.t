@@ -6,12 +6,12 @@
 # and `tengine -t` reload-socket preservation.
 #
 # Regression for GitHub issue #2158:
-#   1. New workers spawned during reload forward packets belonging to old
-#      workers via /dev/shm/tengine_reload/xquic_reload#N.
-#   2. Old workers receiving NGX_CMD_RECONF register the reload intercom read
-#      event and keep their xquic UDP listening fd open while draining active
-#      HTTP/3 connections (both with and without reuseport).
+#   1. Master sends NGX_CMD_XQUIC_PRERELOAD before spawning new workers so old
+#      workers arm the reload intercom socket before packets are forwarded.
+#   2. Old workers retain their xquic UDP listening fd while draining active
+#      HTTP/3 downloads (and close cleanly once streams finish).
 #   3. `tengine -t` must not unlink/rebind reload sockets of a running instance.
+#   4. Per-instance intercom socket paths allow parallel/non-/dev/shm runs.
 
 ###############################################################################
 
@@ -51,10 +51,12 @@ my $nginx_bin = defined $ENV{TEST_NGINX_BINARY}
     ? $ENV{TEST_NGINX_BINARY}
     : '../nginx/objs/nginx';
 
+my $payload_size = 1200000;
+
 my $t = Test::Nginx->new()->has(qw/http rewrite xquic/)
     ->has_daemon('openssl')
     ->todo_alerts()
-    ->plan(7)
+    ->plan(9)
     ->write_file_expand('nginx.conf', <<'EOF');
 
 %%TEST_GLOBALS%%
@@ -71,8 +73,10 @@ xquic_log   logs/xquic.log info;
 http {
     %%TEST_GLOBALS_HTTP%%
 
-    xquic_ssl_certificate        %%TESTDIR%%/localhost.crt;
-    xquic_ssl_certificate_key    %%TESTDIR%%/localhost.key;
+    xquic_ssl_certificate              %%TESTDIR%%/localhost.crt;
+    xquic_ssl_certificate_key          %%TESTDIR%%/localhost.key;
+    xquic_intercom_socket_path         %%TESTDIR%%/xquic_intercom;
+    xquic_intercom_reload_socket_path  %%TESTDIR%%/xquic_reload;
 
     server {
         listen 127.0.0.1:%%PORT_8991_UDP%% xquic reuseport;
@@ -81,6 +85,11 @@ http {
 
         ssl_certificate        %%TESTDIR%%/localhost.crt;
         ssl_certificate_key    %%TESTDIR%%/localhost.key;
+
+        location = /big {
+            add_header X-Worker-Pid $pid always;
+            limit_rate 200k;
+        }
 
         location / {
             add_header X-Worker-Pid $pid always;
@@ -100,6 +109,10 @@ distinguished_name = req_distinguished_name
 EOF
 
 my $d = $t->testdir();
+
+# Create a 1.2 MB file (~6s download at limit_rate 200k) so reload occurs
+# guaranteed mid-stream without relying on buffered test_client stdout.
+$t->write_file('big', 'A' x $payload_size);
 
 system('openssl req -x509 -new -nodes '
     . "-config '$d/openssl.conf' -subj '/CN=localhost/' "
@@ -122,7 +135,7 @@ my %old_pids = map { $_ => 1 } get_child_pids($master_pid);
 diag("master pid: $master_pid, initial worker pids: " . join(', ', sort keys %old_pids));
 
 # 2-3) `tengine -t` must succeed and preserve the running reload socket inode.
-my $reload_sock0 = '/dev/shm/tengine_reload/xquic_reload#0';
+my $reload_sock0 = "$d/xquic_reload#0";
 my $ino_before = -e $reload_sock0 ? (stat($reload_sock0))[1] : undef;
 
 my $test_cmd = sh_quote($nginx_bin) . ' -t -p ' . sh_quote("$d/") . ' -c nginx.conf 2>&1';
@@ -131,20 +144,17 @@ my $test_rc = $? >> 8;
 is($test_rc, 0, 'tengine -t succeeds while instance is running')
     or diag("tengine -t output:\n$test_out");
 
+ok(defined $ino_before, 'reload socket created at configured per-test path');
 my $ino_after = -e $reload_sock0 ? (stat($reload_sock0))[1] : undef;
-SKIP: {
-    skip "$reload_sock0 not present on this platform", 1
-        unless defined $ino_before;
-    is($ino_after, $ino_before,
-       'tengine -t preserves reload socket inode of running instance');
-}
+is($ino_after, $ino_before,
+   'tengine -t preserves reload socket inode of running instance');
 
 ###############################################################################
 
-# 4-6) End-to-end persistent HTTP/3 connection across `tengine -t` + reload.
+# 4-8) End-to-end in-flight HTTP/3 download across `tengine -t` + reload.
 
 SKIP: {
-    skip 'test_client not available', 3 unless $has_test_client;
+    skip 'test_client not available', 4 unless $has_test_client;
 
     my $udp_port = port(8991);
     my $cli_log = "$d/h3_reload_client.log";
@@ -157,31 +167,31 @@ SKIP: {
         exec($test_client,
              '-a', '127.0.0.1',
              '-p', $udp_port,
-             '-D', '1',
-             '-b', '1',
-             '-B', '1',
              '-t', '25',
-             '-P', '8',
-             '-S', '1',
              '-V', '1',
              '-l', 'e',
-             '-u', 'https://localhost/',
+             '-u', 'https://localhost/big',
              '-h', 'localhost')
             or exit 127;
     }
 
+    # Confirm the QUIC connection is actively serving /big on an old worker
+    # BEFORE triggering reload by watching nginx's immediately-flushed error.log
+    # (avoids glibc stdout block-buffering on redirected $cli_log).
     my $established = 0;
-    for (1 .. 30) {
-        if (-f $cli_log) {
-            my $partial = slurp_file($cli_log);
-            if ($partial =~ /x-worker-pid\s*=\s*\d+/i) {
-                $established = 1;
-                last;
-            }
+    for (1 .. 50) {
+        my $cur_err = $t->read_file('error.log');
+        if ($cur_err =~ /\|init connection\|/) {
+            $established = 1;
+            last;
         }
-        select(undef, undef, undef, 0.2);
+        select(undef, undef, undef, 0.1);
     }
-    diag("client established before reload: $established");
+    ok($established, 'in-flight HTTP/3 connection established on old worker before reload');
+
+    # Confirm download is still running when we test config and reload.
+    my $still_running = (waitpid($cli_pid, WNOHANG) == 0);
+    diag("download still in flight at reload: $still_running");
 
     my $pre_reload_t = `$test_cmd`;
     my $pre_reload_rc = $? >> 8;
@@ -189,9 +199,10 @@ SKIP: {
 
     $t->reload();
 
+    # Wait up to 25s for test_client to finish downloading all 1.2 MB.
     my $waited = 0;
     my $reaped = 0;
-    while ($waited < 150) {
+    while ($waited < 125) {
         my $r = waitpid($cli_pid, WNOHANG);
         if ($r > 0) {
             $reaped = 1;
@@ -206,30 +217,31 @@ SKIP: {
     }
 
     my $out = -f $cli_log ? slurp_file($cli_log) : '';
-    my @pids = ($out =~ /x-worker-pid\s*=\s*(\d+)/ig);
-    my %seen = map { $_ => 1 } @pids;
-    diag("in-flight H3 responses across reload: " . scalar(@pids)
-         . ", unique worker pids: " . join(', ', sort keys %seen));
+    my ($recv_size) = ($out =~ /recv_body_size:(\d+)/);
+    my ($srv_pid)   = ($out =~ /x-worker-pid\s*=\s*(\d+)/i);
+    diag("in-flight /big recv_body_size=" . (defined $recv_size ? $recv_size : 'undef')
+         . ", worker_pid=" . (defined $srv_pid ? $srv_pid : 'undef'));
 
-    cmp_ok(scalar(@pids), '>=', 7,
-           'in-flight HTTP/3 connection completes requests across reload')
+    ok($still_running && defined $recv_size && $recv_size == $payload_size,
+       "in-flight HTTP/3 download completed all $payload_size bytes across reload")
         or diag("test_client output:\n$out");
 
-    my @unique = keys %seen;
-    ok(scalar(@unique) == 1 && (!%old_pids || $old_pids{$unique[0]}),
-       'in-flight HTTP/3 connection stayed pinned to the original old worker')
-        or diag("unique pids: @unique; old pids: " . join(', ', keys %old_pids));
+    ok(defined $srv_pid && (!%old_pids || $old_pids{$srv_pid}),
+       'in-flight HTTP/3 download was served by the original old worker')
+        or diag("worker_pid=$srv_pid; old pids: " . join(', ', keys %old_pids));
 
+    # Fresh HTTP/3 request after reload must succeed on a new worker.
     my $fresh_cmd = sh_quote($test_client)
         . " -a 127.0.0.1 -p $udp_port -u https://localhost/ -h localhost"
         . " -l e -V 1 -t 5 2>&1";
     my $fresh_out = `$fresh_cmd`;
-    like($fresh_out, qr/:status = 200/,
-         'fresh HTTP/3 request after reload returns 200')
+    my ($fresh_pid) = ($fresh_out =~ /x-worker-pid\s*=\s*(\d+)/i);
+    ok($fresh_out =~ /:status = 200/ && defined $fresh_pid && !$old_pids{$fresh_pid},
+       'fresh HTTP/3 request after reload returns 200 on a new worker')
         or diag("fresh test_client output:\n$fresh_out");
 }
 
-# 7) Verify new worker process serves requests after reload.
+# 9) Verify new worker process serves TCP requests after reload.
 if (!$has_test_client) {
     $t->reload();
 }
@@ -254,7 +266,7 @@ $t->stop();
 sub get_child_pids {
     my ($ppid) = @_;
     return () unless defined $ppid && $ppid =~ /^\d+$/;
-    my @out = `ps -o pid=,ppid= -ax 2>/dev/null`;
+    my @out = `ps -e -o pid=,ppid= 2>/dev/null`;
     my @children;
     foreach my $line (@out) {
         if ($line =~ /^\s*(\d+)\s+(\d+)\s*$/ && $2 == $ppid) {

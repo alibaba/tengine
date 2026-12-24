@@ -497,6 +497,8 @@ ngx_http_v3_conn_handshake_finished(xqc_h3_conn_t *h3_conn, void *user_data)
         c->ssl->handshake_end_msec = tp->sec * 1000 + tp->msec;
     }
 #endif
+
+    ngx_http_v3_check_idle_and_exit(user_conn);
 }
 
 
@@ -1188,6 +1190,34 @@ ngx_http_xquic_close_connection(ngx_connection_t *c)
 }
 
 
+void
+ngx_http_v3_check_idle_and_exit(ngx_http_xquic_connection_t *h3c)
+{
+    ngx_connection_t  *c;
+
+    if (h3c == NULL || h3c->connection == NULL) {
+        return;
+    }
+
+    if (h3c->processing != 0 || h3c->active_streams != 0) {
+        return;
+    }
+
+    c = h3c->connection;
+    c->idle = 1;
+
+    if (ngx_exiting && !h3c->closing) {
+        /*
+         * All streams have finished and been acknowledged while this worker is
+         * draining; post close to the outer event loop rather than re-entering
+         * xqc_engine_main_logic from inside an xquic callback.
+         */
+        c->close = 1;
+        ngx_post_event(c->read, &ngx_posted_events);
+    }
+}
+
+
 static void
 ngx_http_xquic_read_handler(ngx_event_t *rev)
 {
@@ -1195,7 +1225,7 @@ ngx_http_xquic_read_handler(ngx_event_t *rev)
 
     c = rev->data;
 
-    if (c->close) {
+    if (c->close && (c->error || c->idle)) {
         c->read->handler = ngx_http_empty_handler;
         ngx_http_xquic_close_connection(c);
     }

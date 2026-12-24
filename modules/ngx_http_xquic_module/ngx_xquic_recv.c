@@ -611,6 +611,28 @@ ngx_xquic_recv_from_reload_intercom(ngx_xquic_recv_packet_t *packet)
     if (ctx == NULL) {
         return;
     }
+
+#if (NGX_XQUIC_SUPPORT_CID_ROUTE)
+    if (ngx_xquic_is_cid_route_on((ngx_cycle_t *) ngx_cycle)) {
+        uint32_t  worker_id, pid;
+
+        if (ngx_xquic_get_worker_id_pid_from_cid(packet, &worker_id, &pid)
+            == NGX_OK
+            && pid != ((uint32_t) ngx_pid & 0x3fffff))
+        {
+            /*
+             * During rapid consecutive reloads multiple exiting generations
+             * may share the same reload socket; drop packets belonging to a
+             * different generation PID instead of triggering a Stateless Reset.
+             */
+            ngx_log_debug2(NGX_LOG_DEBUG_EVENT, ctx->log, 0,
+                           "|xquic|recv_from_reload_intercom: drop packet for pid %uD on pid %P|",
+                           pid, ngx_pid);
+            return;
+        }
+    }
+#endif
+
     ngx_http_xquic_main_conf_t       *qmcf;
 
     qmcf = ngx_http_cycle_get_module_main_conf(ngx_cycle, ngx_http_xquic_module);

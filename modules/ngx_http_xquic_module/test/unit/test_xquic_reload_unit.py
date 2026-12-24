@@ -81,9 +81,12 @@ def load_production_sources():
     paths = {
         "process_cycle": ROOT / "src/os/unix/ngx_process_cycle.c",
         "process": ROOT / "src/os/unix/ngx_process.c",
+        "proc": ROOT / "src/proc/ngx_proc.c",
         "connection": ROOT / "src/core/ngx_connection.c",
         "xquic_mod": ROOT / "modules/ngx_http_xquic_module/ngx_http_xquic_module.c",
         "xquic_http": ROOT / "modules/ngx_http_xquic_module/ngx_http_xquic.c",
+        "xquic": ROOT / "modules/ngx_http_xquic_module/ngx_xquic.c",
+        "xquic_recv": ROOT / "modules/ngx_http_xquic_module/ngx_xquic_recv.c",
         "intercom": ROOT / "modules/ngx_http_xquic_module/ngx_xquic_intercom.c",
     }
     return {k: p.read_text(encoding="utf-8") for k, p in paths.items()}
@@ -103,11 +106,15 @@ def build_extracted_inc(sources):
     chunks = [
         extract_function(
             sources["process_cycle"],
-            r"^static void\nngx_signal_worker_processes\(",
+            r"^static void\nngx_xquic_prereload_worker_processes\(",
         ),
         extract_function(
             sources["process_cycle"],
             r"^static void\nngx_channel_handler\(",
+        ),
+        extract_function(
+            sources["proc"],
+            r"^static void\nngx_procs_channel_handler\(",
         ),
         extract_function(
             sources["process"],
@@ -127,11 +134,31 @@ def build_extracted_inc(sources):
         ),
         extract_function(
             sources["xquic_http"],
+            r"^void[ \t]*\nngx_http_v3_conn_handshake_finished\(",
+        ),
+        extract_function(
+            sources["xquic_http"],
             r"^void\nngx_http_xquic_close_connection\(",
         ),
         extract_function(
             sources["xquic_http"],
+            r"^void\nngx_http_v3_check_idle_and_exit\(",
+        ),
+        extract_function(
+            sources["xquic_http"],
             r"^static void\nngx_http_xquic_read_handler\(",
+        ),
+        extract_function(
+            sources["xquic"],
+            r"^ngx_int_t\nngx_xquic_intercom_packet_dispatch\(",
+        ),
+        extract_function(
+            sources["xquic_recv"],
+            r"^void\nngx_xquic_recv_from_reload_intercom\(",
+        ),
+        extract_function(
+            sources["intercom"],
+            r"^void\nngx_xquic_close_listening\(",
         ),
         extract_function(
             sources["intercom"],
@@ -191,6 +218,42 @@ def compile_and_run(inc_content):
         )
 
 
+def check_master_worker_wiring(sources):
+    master_fn = extract_function(
+        sources["process_cycle"],
+        r"^void\nngx_master_process_cycle\(",
+    )
+    worker_fn = extract_function(
+        sources["process_cycle"],
+        r"^static void\nngx_worker_process_cycle\(",
+    )
+    matches = re.findall(
+        r"ngx_xquic_prereload_worker_processes\(cycle\);\s*"
+        r"ngx_xquic_reload_flag\s*=\s*1;\s*#endif\s*"
+        r"ngx_start_worker_processes\(cycle,\s*ccf->worker_processes,\s*"
+        r"NGX_PROCESS_JUST_RESPAWN\);\s*#if \(T_NGX_XQUIC\)\s*"
+        r"ngx_xquic_reload_flag\s*=\s*0;",
+        master_fn,
+        re.DOTALL,
+    )
+    just_respawns = re.findall(
+        r"ngx_start_worker_processes\(cycle,\s*ccf->worker_processes,\s*"
+        r"NGX_PROCESS_JUST_RESPAWN\);",
+        master_fn,
+        re.DOTALL,
+    )
+    if not just_respawns or len(matches) != len(just_respawns):
+        raise AssertionError(
+            "every master reload path must prereload workers and bracket spawn with ngx_xquic_reload_flag"
+        )
+    if "ngx_signal_value(NGX_SHUTDOWN_SIGNAL)" not in master_fn:
+        raise AssertionError("master must keep standard NGX_SHUTDOWN_SIGNAL for old processes")
+    if "ngx_xquic_add_reload_intercom_socket_event();" not in worker_fn:
+        raise AssertionError("worker cycle must invoke ngx_xquic_add_reload_intercom_socket_event()")
+    if "c->read->handler = ngx_http_xquic_read_handler;" not in sources["xquic_http"]:
+        raise AssertionError("xquic connection must install ngx_http_xquic_read_handler")
+
+
 class TestXquicReloadUnit(unittest.TestCase):
     def test_production_functions(self):
         """Production reload functions compile cleanly and pass all checks."""
@@ -200,79 +263,76 @@ class TestXquicReloadUnit(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout)
         self.assertIn("all xquic reload unit tests passed", res.stdout)
 
-    def test_master_reload_flag_lifecycle(self):
-        """Master sets ngx_xquic_reload_flag around reload spawn and resets it."""
+    def test_master_worker_reload_wiring(self):
+        """Master prereload/reload_flag wiring and single-hunk omission checks."""
         sources = load_production_sources()
-        master_fn = extract_function(
-            sources["process_cycle"],
-            r"^void\nngx_master_process_cycle\(",
-        )
-        worker_fn = extract_function(
-            sources["process_cycle"],
-            r"^static void\nngx_worker_process_cycle\(",
-        )
-        self.assertRegex(
-            master_fn,
-            re.compile(
-                r"ngx_xquic_reload_flag\s*=\s*1;.*?"
-                r"ngx_start_worker_processes\(cycle,\s*ccf->worker_processes,\s*"
-                r"NGX_PROCESS_JUST_RESPAWN\);.*?"
-                r"ngx_xquic_reload_flag\s*=\s*0;",
-                re.DOTALL,
+        check_master_worker_wiring(sources)
+
+        wiring_omissions = [
+            (
+                "master omits ngx_xquic_prereload_worker_processes",
+                "process_cycle",
+                "            ngx_xquic_prereload_worker_processes(cycle);\n"
+                "            ngx_xquic_reload_flag = 1;",
+                "            ngx_xquic_reload_flag = 1;",
             ),
-        )
-        self.assertIn(
-            "ngx_signal_value(NGX_RECONFIGURE_SIGNAL)",
-            master_fn,
-        )
-        self.assertIn(
-            "ngx_xquic_add_reload_intercom_socket_event();",
-            worker_fn,
-        )
-        self.assertIn(
-            "c->read->handler = ngx_http_xquic_read_handler;",
-            sources["xquic_http"],
-        )
+            (
+                "master omits ngx_xquic_reload_flag = 0 reset",
+                "process_cycle",
+                "            ngx_xquic_reload_flag = 0;\n#endif\n"
+                "            ngx_start_cache_manager_processes(cycle, 1);",
+                "#endif\n            ngx_start_cache_manager_processes(cycle, 1);",
+            ),
+            (
+                "worker omits ngx_xquic_add_reload_intercom_socket_event call",
+                "process_cycle",
+                "            ngx_xquic_add_reload_intercom_socket_event();",
+                "            /* omitted */",
+            ),
+        ]
+        for label, key, old, new in wiring_omissions:
+            with self.subTest(omission=label):
+                mutated = dict(sources)
+                self.assertIn(old, mutated[key], "target missing for: %s" % label)
+                mutated[key] = mutated[key].replace(old, new, 1)
+                with self.assertRaises(AssertionError):
+                    check_master_worker_wiring(mutated)
 
     def test_patch_omission_controls(self):
         """Reverting each fix hunk individually must fail the C unit suite."""
         base_sources = load_production_sources()
         omissions = [
             (
-                "NGX_CMD_RECONF omits ngx_xquic_read_reload_queue_flag",
+                "NGX_CMD_XQUIC_PRERELOAD omits ngx_xquic_read_reload_queue_flag",
                 "process_cycle",
-                "        case NGX_CMD_RECONF:\n"
-                "            ngx_quit = 1;\n"
-                "            ngx_reconfigure = 1;\n"
-                "            ngx_xquic_read_reload_queue_flag = 1;\n"
+                "        case NGX_CMD_XQUIC_PRERELOAD:\n"
+                "            if (ngx_process == NGX_PROCESS_WORKER) {\n"
+                "                ngx_xquic_read_reload_queue_flag = 1;\n"
+                "            }\n"
                 "            break;",
-                "        case NGX_CMD_RECONF:\n"
-                "            ngx_quit = 1;\n"
-                "            ngx_reconfigure = 1;\n"
+                "        case NGX_CMD_XQUIC_PRERELOAD:\n"
                 "            break;",
             ),
             (
-                "ngx_signal_worker_processes omits NGX_RECONFIGURE_SIGNAL mapping",
+                "NGX_CMD_XQUIC_PRERELOAD does not guard NGX_PROCESS_WORKER",
                 "process_cycle",
-                "    case ngx_signal_value(NGX_RECONFIGURE_SIGNAL):\n"
-                "        ch.command = NGX_CMD_RECONF;\n"
-                "        break;",
-                "    case ngx_signal_value(NGX_RECONFIGURE_SIGNAL):\n"
-                "        ch.command = 0;\n"
-                "        break;",
+                "            if (ngx_process == NGX_PROCESS_WORKER) {\n"
+                "                ngx_xquic_read_reload_queue_flag = 1;\n"
+                "            }",
+                "            ngx_xquic_read_reload_queue_flag = 1;",
             ),
             (
-                "worker NGX_RECONFIGURE_SIGNAL fallback omitted",
-                "process",
-                "        case ngx_signal_value(NGX_RECONFIGURE_SIGNAL):\n"
-                "            ngx_quit = 1;\n"
-                "            ngx_reconfigure = 1;\n"
-                "            ngx_xquic_read_reload_queue_flag = 1;\n"
-                '            action = ", shutting down for reload";\n'
-                "            break;",
-                "        case ngx_signal_value(NGX_RECONFIGURE_SIGNAL):\n"
-                '            action = ", ignoring";\n'
-                "            break;",
+                "ngx_xquic_prereload_worker_processes marks exiting=1 prematurely",
+                "process_cycle",
+                "         * startup window do not overflow net.unix.max_dgram_qlen.\n"
+                "         */\n"
+                "        ngx_write_channel(ngx_processes[i].channel[0],\n"
+                "                          &ch, sizeof(ngx_channel_t), cycle->log);",
+                "         * startup window do not overflow net.unix.max_dgram_qlen.\n"
+                "         */\n"
+                "        ngx_write_channel(ngx_processes[i].channel[0],\n"
+                "                          &ch, sizeof(ngx_channel_t), cycle->log);\n"
+                "        ngx_processes[i].exiting = 1;",
             ),
             (
                 "ngx_test_config guard omitted in ngx_http_xquic_module_init",
@@ -314,11 +374,26 @@ class TestXquicReloadUnit(unittest.TestCase):
             (
                 "ngx_http_xquic_read_handler ignores c->close on shutdown timeout",
                 "xquic_http",
-                "    if (c->close) {\n"
+                "    if (c->close && (c->error || c->idle)) {\n"
                 "        c->read->handler = ngx_http_empty_handler;\n"
                 "        ngx_http_xquic_close_connection(c);\n"
                 "    }",
                 "    (void) c;",
+            ),
+            (
+                "ngx_http_v3_check_idle_and_exit omits exiting post close",
+                "xquic_http",
+                "    if (ngx_exiting && !h3c->closing) {",
+                "    if (0 && ngx_exiting && !h3c->closing) {",
+            ),
+            (
+                "ngx_xquic_recv_from_reload_intercom omits cross-generation PID check",
+                "xquic_recv",
+                "        if (ngx_xquic_get_worker_id_pid_from_cid(packet, &worker_id, &pid)\n"
+                "            == NGX_OK\n"
+                "            && pid != ((uint32_t) ngx_pid & 0x3fffff))",
+                "        if (0 && ngx_xquic_get_worker_id_pid_from_cid(packet, &worker_id, &pid)\n"
+                "            == NGX_OK && pid != (uint32_t) ngx_pid)",
             ),
         ]
 

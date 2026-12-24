@@ -242,6 +242,20 @@ static ngx_command_t  ngx_http_xquic_commands[] = {
       offsetof(ngx_http_xquic_main_conf_t, intercom_socket_sndbuf),
       NULL },
 
+    { ngx_string("xquic_intercom_socket_path"),
+      NGX_HTTP_MAIN_CONF|NGX_CONF_TAKE1,
+      ngx_conf_set_str_slot,
+      NGX_HTTP_MAIN_CONF_OFFSET,
+      offsetof(ngx_http_xquic_main_conf_t, intercom_socket_path),
+      NULL },
+
+    { ngx_string("xquic_intercom_reload_socket_path"),
+      NGX_HTTP_MAIN_CONF|NGX_CONF_TAKE1,
+      ngx_conf_set_str_slot,
+      NGX_HTTP_MAIN_CONF_OFFSET,
+      offsetof(ngx_http_xquic_main_conf_t, intercom_reload_socket_path),
+      NULL },
+
     { ngx_string("xquic_congestion_control"),
       NGX_HTTP_MAIN_CONF|NGX_CONF_TAKE1,
       ngx_conf_set_str_slot,
@@ -1945,12 +1959,16 @@ ngx_xquic_ssl_get_session_reused(SSL *ssl, ngx_pool_t *pool, ngx_str_t *s)
 
     return NGX_OK;
 }
+/*
+ * Close all xquic UDP listening fds retained by an exiting worker process
+ * (both reuseport and non-reuseport listeners) as a fallback after
+ * ngx_xquic_intercom_exit().
+ */
 void
 ngx_http_xquic_close_reuseport_fd(ngx_cycle_t *cycle)
 {
     ngx_listening_t   *ls;
     ngx_uint_t         i = 0;
-    ngx_connection_t  *c;
 #if (T_DYRELOAD)
     ngx_listening_t  **lsp;
     ngx_uint_t         j = 0;
@@ -1966,31 +1984,7 @@ ngx_http_xquic_close_reuseport_fd(ngx_cycle_t *cycle)
             && ngx_process == NGX_PROCESS_WORKER
             && (!ls[i].reuseport || ls[i].worker == ngx_worker))
         {
-            if (ls[i].fd == -1) {
-                continue;
-            }
-            c = ls[i].connection;
-            if (c) {
-                if (c->read && c->read->active) { /* Clean up the read event */
-                    if (ngx_event_flags & NGX_USE_EPOLL_EVENT) {
-                        ngx_del_event(c->read, NGX_READ_EVENT, 0);
-                    } else {
-                        ngx_del_event(c->read, NGX_READ_EVENT, NGX_CLOSE_EVENT);
-                    }   
-                }
-                if (c->read && c->read->timer_set) {
-                    ngx_del_timer(c->read);
-                }
-                ngx_free_connection(c);
-                c->fd = (ngx_socket_t) -1;
-                ls[i].connection = NULL;
-            }
-
-            if (ngx_close_socket(ls[i].fd) == -1) {
-                ngx_log_error(NGX_LOG_EMERG, cycle->log, ngx_socket_errno,
-                        "|xquic|close fd failed,fd: %d, addr: %V|", ls[i].fd, &ls[i].addr_text);
-            }
-            ls[i].fd = (ngx_socket_t) -1;
+            ngx_xquic_close_listening(&ls[i], cycle->log);
         }
     }
 
