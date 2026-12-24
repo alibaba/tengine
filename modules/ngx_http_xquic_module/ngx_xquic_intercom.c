@@ -30,6 +30,29 @@ ngx_xquic_set_send_recv_buf_size(ngx_socket_t s, ngx_int_t send_buf_size, ngx_in
     return NGX_OK;
 }
 
+static ngx_int_t
+ngx_xquic_intercom_set_sun_path(struct sockaddr_un *addr, socklen_t *addrlen,
+    const u_char *path, ngx_log_t *log)
+{
+    size_t  len;
+
+    len = ngx_strlen(path);
+    if (len == 0 || len >= sizeof(addr->sun_path)) {
+        ngx_log_error(NGX_LOG_EMERG, log, 0,
+                      "|xquic|intercom unix socket path empty or too long "
+                      "(len=%uz, max=%uz): \"%s\"|",
+                      len, sizeof(addr->sun_path) - 1, path);
+        return NGX_ERROR;
+    }
+
+    ngx_memzero(addr, sizeof(struct sockaddr_un));
+    addr->sun_family = AF_UNIX;
+    ngx_memcpy(addr->sun_path, path, len);
+    *addrlen = (socklen_t) (offsetof(struct sockaddr_un, sun_path) + len + 1);
+
+    return NGX_OK;
+}
+
 ngx_int_t
 ngx_xquic_intercom_master_init_sock(ngx_cycle_t *cycle, ngx_socket_t *sock, const u_char *path)
 {
@@ -40,6 +63,10 @@ ngx_xquic_intercom_master_init_sock(ngx_cycle_t *cycle, ngx_socket_t *sock, cons
     ngx_log_t                  *log = cycle->log;
 
     qmcf = ngx_http_cycle_get_module_main_conf(cycle, ngx_http_xquic_module);
+
+    if (ngx_xquic_intercom_set_sun_path(&addr, &addr_len, path, log) != NGX_OK) {
+        return NGX_ERROR;
+    }
 
     unlink((const char *) path);
 
@@ -58,27 +85,21 @@ ngx_xquic_intercom_master_init_sock(ngx_cycle_t *cycle, ngx_socket_t *sock, cons
                       "|xquic|reload intercom fd set send recv buf size error|"
                       "snd_buf_size:%d, rcv_buf_size:%d , worker_id:%d|",
                       qmcf->intercom_socket_sndbuf, qmcf->intercom_socket_rcvbuf, ngx_worker);
+        ngx_close_socket(s);
         return NGX_ERROR;
     }
-
-    ngx_memzero(&addr, sizeof(addr));
-
-    addr.sun_family = AF_UNIX;
-    ngx_memcpy(addr.sun_path, path, strlen((const char *) path));
-
-    addr_len = strlen((const char *) path) + sizeof(addr.sun_family);
 
     if (ngx_nonblocking(s) == -1) {
         ngx_log_error(NGX_LOG_EMERG, log, ngx_socket_errno,
                       "|xquic|intercom set nonblocking failed|");
-        
+        ngx_close_socket(s);
         return NGX_ERROR;
     }
 
     if (bind(s, (struct sockaddr *) &addr, addr_len) == -1) {
         ngx_log_error(NGX_LOG_EMERG, log, ngx_socket_errno,
                       "|xquic|intercom reload bind() to %s failed|", path);
-
+        ngx_close_socket(s);
         return NGX_ERROR;
     }
 
@@ -130,21 +151,22 @@ ngx_xquic_intercom_worker_init_addr(ngx_xquic_intercom_ctx_t *ctx, ngx_cycle_t *
         return NGX_ERROR;
     }
     for (i = 0; i < ccf->worker_processes; i++) {
+        socklen_t  addr_len;
+        u_char    *target_path;
+
         *ngx_snprintf(path, sizeof(path) - 1, "%V#%uD", &qmcf->intercom_socket_path, i) = 0;
        
         *ngx_snprintf(reload_path, sizeof(reload_path) - 1, "%V#%uD", 
                 &qmcf->intercom_reload_socket_path, i) = 0;
-  
-        if ((ngx_uint_t) i == ngx_worker) {
-            ctx->addr[i].sun_family = AF_UNIX;
-            ngx_memcpy(ctx->addr[i].sun_path, reload_path, strlen((const char *)reload_path));
-            ctx->addrlen[i] = strlen((const char *) reload_path) + sizeof(ctx->addr[i].sun_family);
-        } else {
 
-            ctx->addr[i].sun_family = AF_UNIX;
-            ngx_memcpy(ctx->addr[i].sun_path, path, strlen((const char *)path));
-            ctx->addrlen[i] = strlen((const char *) path) + sizeof(ctx->addr[i].sun_family);
+        target_path = ((ngx_uint_t) i == ngx_worker) ? reload_path : path;
+        if (ngx_xquic_intercom_set_sun_path(&ctx->addr[i], &addr_len,
+                                            target_path, log)
+            != NGX_OK)
+        {
+            return NGX_ERROR;
         }
+        ctx->addrlen[i] = (ngx_int_t) addr_len;
     }
 
     return NGX_OK;
@@ -249,7 +271,7 @@ ngx_xquic_intercom_worker_init_ctx(ngx_cycle_t *cycle, void *engine)
     /* Initialize xquic_ls to speed up the lookup of the listen struct when sending packets */
     ls = (ngx_listening_t *) cycle->listening.elts;
     for (i = 0; i < cycle->listening.nelts; i++) {
-        if (ls[i].reuseport && ls[i].xquic && ls[i].worker == ngx_worker) {
+        if (ls[i].xquic && (!ls[i].reuseport || ls[i].worker == ngx_worker)) {
             ngx_log_error(NGX_LOG_DEBUG, cycle->log, 0, "|xquic|listening:%p|worker:%d|",
                           &ls[i], ls[i].worker);
             lsp = ngx_array_push(&ctx->xquic_ls);
@@ -275,7 +297,7 @@ ngx_xquic_intercom_worker_init_ctx(ngx_cycle_t *cycle, void *engine)
 ngx_int_t 
 ngx_xquic_intercom_master_init_ctx(ngx_cycle_t *cycle)
 {
-    ngx_int_t                    i;
+    ngx_int_t                    i, j;
     ngx_pool_t                  *pool;
     ngx_xquic_intercom_ctx_t    *ctx;
     ngx_core_conf_t             *ccf;
@@ -309,6 +331,51 @@ ngx_xquic_intercom_master_init_ctx(ngx_cycle_t *cycle)
 
     ctx->pool = pool;
     ctx->worker_processes = ccf->worker_processes;
+
+    if (g_intercom_ctx
+        && (g_intercom_ctx->reload_socket_path.len
+                != qmcf->intercom_reload_socket_path.len
+            || ngx_strncmp(g_intercom_ctx->reload_socket_path.data,
+                           qmcf->intercom_reload_socket_path.data,
+                           qmcf->intercom_reload_socket_path.len)
+               != 0))
+    {
+        u_char  *kept;
+
+        /*
+         * Reload-time path changes are normally rejected in init_main_conf;
+         * if reached here as a fallback (e.g. old_cycle lacked http {}), keep
+         * using the already-bound path rather than returning NGX_ERROR, which
+         * would cause ngx_init_modules() to exit(1) the live master process.
+         */
+        ngx_log_error(NGX_LOG_ERR, cycle->log, 0,
+                      "|xquic|xquic_intercom_reload_socket_path changed across "
+                      "reload, keeping existing path|before:%V, after:%V|",
+                      &g_intercom_ctx->reload_socket_path,
+                      &qmcf->intercom_reload_socket_path);
+
+        kept = ngx_pnalloc(cycle->pool,
+                           g_intercom_ctx->reload_socket_path.len + 1);
+        if (kept != NULL) {
+            ngx_memcpy(kept, g_intercom_ctx->reload_socket_path.data,
+                       g_intercom_ctx->reload_socket_path.len);
+            kept[g_intercom_ctx->reload_socket_path.len] = '\0';
+            qmcf->intercom_reload_socket_path.data = kept;
+            qmcf->intercom_reload_socket_path.len =
+                g_intercom_ctx->reload_socket_path.len;
+        }
+    }
+
+    ctx->reload_socket_path.len = qmcf->intercom_reload_socket_path.len;
+    ctx->reload_socket_path.data = ngx_pnalloc(pool, qmcf->intercom_reload_socket_path.len + 1);
+    if (ctx->reload_socket_path.data == NULL) {
+        ngx_destroy_pool(pool);
+        return NGX_ERROR;
+    }
+    ngx_memcpy(ctx->reload_socket_path.data,
+               qmcf->intercom_reload_socket_path.data,
+               qmcf->intercom_reload_socket_path.len);
+    ctx->reload_socket_path.data[qmcf->intercom_reload_socket_path.len] = '\0';
 
     if (ngx_array_init(&ctx->xquic_ls, pool, NGX_XQUIC_LISTENING_DEFAULT_NUM,
                 sizeof(ngx_listening_t *)) != NGX_OK)
@@ -350,6 +417,14 @@ ngx_xquic_intercom_master_init_ctx(ngx_cycle_t *cycle)
          */
         i = ngx_min(ccf->worker_processes, g_intercom_ctx->worker_processes);
         ngx_memcpy(ctx->reload_sock, g_intercom_ctx->reload_sock, i * sizeof(ngx_socket_t));
+        for (j = i; j < g_intercom_ctx->worker_processes; j++) {
+            if (g_intercom_ctx->reload_sock[j] != (ngx_socket_t) -1
+                && g_intercom_ctx->reload_sock[j] != 0)
+            {
+                ngx_close_socket(g_intercom_ctx->reload_sock[j]);
+                g_intercom_ctx->reload_sock[j] = (ngx_socket_t) -1;
+            }
+        }
     }
 
     mode_t mode = (S_IRWXU | S_IRWXG | S_IROTH | S_IXOTH);
@@ -459,9 +534,15 @@ ngx_xquic_intercom_init(ngx_cycle_t *cycle, void *engine)
                 return NGX_ERROR;
             }
         } else {
-            ctx->addr[i].sun_family = AF_UNIX;
-            ngx_memcpy(ctx->addr[i].sun_path, path, strlen((const char *)path));
-            ctx->addrlen[i] = strlen((const char *) path) + sizeof(ctx->addr[i].sun_family);
+            socklen_t  addr_len;
+
+            if (ngx_xquic_intercom_set_sun_path(&ctx->addr[i], &addr_len,
+                                                path, cycle->log)
+                != NGX_OK)
+            {
+                return NGX_ERROR;
+            }
+            ctx->addrlen[i] = (ngx_int_t) addr_len;
         }
     }
 
@@ -472,17 +553,65 @@ ngx_xquic_intercom_init(ngx_cycle_t *cycle, void *engine)
 
 
 void
-ngx_xquic_intercom_exit()
+ngx_xquic_close_listening(ngx_listening_t *ls, ngx_log_t *log)
 {
+    ngx_connection_t  *c;
+
+    if (ls == NULL || ls->fd == (ngx_socket_t) -1) {
+        return;
+    }
+
+    c = ls->connection;
+    if (c) {
+        if (c->read && c->read->active) {
+            if (ngx_event_flags & NGX_USE_EPOLL_EVENT) {
+                ngx_del_event(c->read, NGX_READ_EVENT, 0);
+            } else {
+                ngx_del_event(c->read, NGX_READ_EVENT, NGX_CLOSE_EVENT);
+            }
+        }
+        if (c->read && c->read->timer_set) {
+            ngx_del_timer(c->read);
+        }
+        ngx_free_connection(c);
+        c->fd = (ngx_socket_t) -1;
+        ls->connection = NULL;
+    }
+
+    if (ngx_close_socket(ls->fd) == -1) {
+        ngx_log_error(NGX_LOG_EMERG, log, ngx_socket_errno,
+                      "|xquic|close fd failed, fd: %d, addr: %V|",
+                      ls->fd, &ls->addr_text);
+    }
+    ls->fd = (ngx_socket_t) -1;
+}
+
+
+void
+ngx_xquic_intercom_exit(void)
+{
+    ngx_uint_t        i;
+    ngx_listening_t **lsp;
+
     if (g_intercom_ctx) {
         if (g_intercom_ctx->connection) {
             ngx_close_connection(g_intercom_ctx->connection);
             g_intercom_ctx->connection = NULL;
         }
         if (g_intercom_ctx->reload_conn) {
+            if (g_intercom_ctx->reload_conn->read
+                && g_intercom_ctx->reload_conn->read->active)
+            {
+                ngx_del_event(g_intercom_ctx->reload_conn->read,
+                              NGX_READ_EVENT, 0);
+            }
             /* shared=1 keeps the master-owned fd open while releasing the slot */
             ngx_close_connection(g_intercom_ctx->reload_conn);
             g_intercom_ctx->reload_conn = NULL;
+        }
+        lsp = (ngx_listening_t **) g_intercom_ctx->xquic_ls.elts;
+        for (i = 0; i < g_intercom_ctx->xquic_ls.nelts; i++) {
+            ngx_xquic_close_listening(lsp[i], g_intercom_ctx->log);
         }
         ngx_destroy_pool(g_intercom_ctx->pool);
         g_intercom_ctx = NULL;
@@ -499,6 +628,13 @@ ngx_xquic_intercom_init_socket(ngx_xquic_intercom_ctx_t *ctx, const char *path)
     ngx_int_t                   send_buf_size = 0, recv_buf_size = 0;
     socklen_t                   optlen = sizeof(ngx_int_t);
     ngx_http_xquic_main_conf_t *qmcf = ngx_http_cycle_get_module_main_conf(ngx_cycle, ngx_http_xquic_module);
+
+    if (ngx_xquic_intercom_set_sun_path(&addr, &addr_len,
+                                        (const u_char *) path, ctx->log)
+        != NGX_OK)
+    {
+        return NGX_ERROR;
+    }
 
     unlink((const char *) path);
 
@@ -550,13 +686,6 @@ ngx_xquic_intercom_init_socket(ngx_xquic_intercom_ctx_t *ctx, const char *path)
 
         return NGX_ERROR;
     }
-
-    ngx_memzero(&addr, sizeof(addr));
-
-    addr.sun_family = AF_UNIX;
-    ngx_memcpy(addr.sun_path, path, strlen((const char *) path));
-
-    addr_len = strlen((const char *) path) + sizeof(addr.sun_family);
 
     if (ngx_nonblocking(s) == -1) {
         ngx_log_error(NGX_LOG_EMERG, ctx->log, ngx_socket_errno,
@@ -708,7 +837,7 @@ finish_recv:
 }
 
 void 
-ngx_xquic_add_reload_intercom_socket_event()
+ngx_xquic_add_reload_intercom_socket_event(void)
 {
     ngx_event_t         *rev;
     if (g_intercom_ctx) {
@@ -719,7 +848,7 @@ ngx_xquic_add_reload_intercom_socket_event()
         } 
         if (g_intercom_ctx->reload_conn) {
             rev = g_intercom_ctx->reload_conn->read;
-            if (rev) {
+            if (rev && !rev->active) {
                 if (ngx_add_event(rev, NGX_READ_EVENT, 0) != NGX_OK) {
                     ngx_log_error(NGX_LOG_EMERG, g_intercom_ctx->log, 0,
                                   "|xquic|add reload intercom event read error|");

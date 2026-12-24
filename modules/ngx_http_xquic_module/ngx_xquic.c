@@ -29,7 +29,7 @@ static void ngx_xquic_batch_udp_traffic(ngx_event_t * ev);
 
 extern ngx_xquic_intercom_ctx_t *g_intercom_ctx;
 
-ngx_uint_t    ngx_xquic_reload_flag;
+extern ngx_uint_t    ngx_xquic_reload_flag;
 
 xqc_engine_callback_t ngx_xquic_engine_callback = {
 

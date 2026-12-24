@@ -242,6 +242,20 @@ static ngx_command_t  ngx_http_xquic_commands[] = {
       offsetof(ngx_http_xquic_main_conf_t, intercom_socket_sndbuf),
       NULL },
 
+    { ngx_string("xquic_intercom_socket_path"),
+      NGX_HTTP_MAIN_CONF|NGX_CONF_TAKE1,
+      ngx_conf_set_str_slot,
+      NGX_HTTP_MAIN_CONF_OFFSET,
+      offsetof(ngx_http_xquic_main_conf_t, intercom_socket_path),
+      NULL },
+
+    { ngx_string("xquic_intercom_reload_socket_path"),
+      NGX_HTTP_MAIN_CONF|NGX_CONF_TAKE1,
+      ngx_conf_set_str_slot,
+      NGX_HTTP_MAIN_CONF_OFFSET,
+      offsetof(ngx_http_xquic_main_conf_t, intercom_reload_socket_path),
+      NULL },
+
     { ngx_string("xquic_congestion_control"),
       NGX_HTTP_MAIN_CONF|NGX_CONF_TAKE1,
       ngx_conf_set_str_slot,
@@ -1284,6 +1298,69 @@ static ngx_int_t ngx_http_xquic_read_token_key_file(ngx_str_t *tk_file,
 }
 
 static char *
+ngx_http_xquic_check_intercom_paths(ngx_conf_t *cf,
+    ngx_http_xquic_main_conf_t *qmcf)
+{
+    ngx_http_xquic_main_conf_t  *old_qmcf;
+
+    if (qmcf->intercom_socket_path.len == 0
+        || qmcf->intercom_socket_path.len + NGX_INT32_LEN + 1
+           >= sizeof(((struct sockaddr_un *) 0)->sun_path))
+    {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "|xquic|xquic_intercom_socket_path is empty or too long "
+                           "(len=%uz, max=%uz): \"%V\"|",
+                           qmcf->intercom_socket_path.len,
+                           sizeof(((struct sockaddr_un *) 0)->sun_path)
+                           - NGX_INT32_LEN - 2,
+                           &qmcf->intercom_socket_path);
+        return NGX_CONF_ERROR;
+    }
+
+    if (qmcf->intercom_reload_socket_path.len == 0
+        || qmcf->intercom_reload_socket_path.len + NGX_INT32_LEN + 1
+           >= sizeof(((struct sockaddr_un *) 0)->sun_path))
+    {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "|xquic|xquic_intercom_reload_socket_path is empty or too long "
+                           "(len=%uz, max=%uz): \"%V\"|",
+                           qmcf->intercom_reload_socket_path.len,
+                           sizeof(((struct sockaddr_un *) 0)->sun_path)
+                           - NGX_INT32_LEN - 2,
+                           &qmcf->intercom_reload_socket_path);
+        return NGX_CONF_ERROR;
+    }
+
+    /*
+     * Reject reload-time changes to xquic_intercom_reload_socket_path during
+     * configuration parsing rather than init_module, where returning NGX_ERROR
+     * would cause ngx_init_cycle() to exit(1) the live master process.
+     */
+    if (cf->cycle->old_cycle && !ngx_is_init_cycle(cf->cycle->old_cycle)) {
+        old_qmcf = ngx_http_cycle_get_module_main_conf(cf->cycle->old_cycle,
+                                                       ngx_http_xquic_module);
+        if (old_qmcf != NULL
+            && old_qmcf->intercom_reload_socket_path.data != NULL
+            && (old_qmcf->intercom_reload_socket_path.len
+                    != qmcf->intercom_reload_socket_path.len
+                || ngx_strncmp(old_qmcf->intercom_reload_socket_path.data,
+                               qmcf->intercom_reload_socket_path.data,
+                               old_qmcf->intercom_reload_socket_path.len)
+                   != 0))
+        {
+            ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                               "|xquic|xquic_intercom_reload_socket_path cannot "
+                               "be changed across reload (before:\"%V\", after:\"%V\")|",
+                               &old_qmcf->intercom_reload_socket_path,
+                               &qmcf->intercom_reload_socket_path);
+            return NGX_CONF_ERROR;
+        }
+    }
+
+    return NGX_CONF_OK;
+}
+
+static char *
 ngx_http_xquic_init_main_conf(ngx_conf_t *cf, void *conf)
 {
     ngx_http_xquic_main_conf_t *qmcf = conf;
@@ -1354,6 +1431,10 @@ ngx_http_xquic_init_main_conf(ngx_conf_t *cf, void *conf)
     if (qmcf->intercom_reload_socket_path.data == NULL) {
         qmcf->intercom_reload_socket_path.data = (u_char *)NGX_XQUIC_DEFAULT_RELOAD_SOCKET_PATH;
         qmcf->intercom_reload_socket_path.len = sizeof(NGX_XQUIC_DEFAULT_RELOAD_SOCKET_PATH) - 1;
+    }
+
+    if (ngx_http_xquic_check_intercom_paths(cf, qmcf) != NGX_CONF_OK) {
+        return NGX_CONF_ERROR;
     }
 
     /*
@@ -1554,6 +1635,11 @@ ngx_http_xquic_module_init(ngx_cycle_t *cycle)
 {
     if (ngx_http_xquic_main_conf == NULL) {
         /* if nginx.conf without http {} then xquic main conf equal null */
+        return NGX_OK;
+    }
+
+    if (ngx_test_config) {
+        /* do not unlink/rebind reload sockets of a running instance */
         return NGX_OK;
     }
     
@@ -1940,12 +2026,16 @@ ngx_xquic_ssl_get_session_reused(SSL *ssl, ngx_pool_t *pool, ngx_str_t *s)
 
     return NGX_OK;
 }
+/*
+ * Close all xquic UDP listening fds retained by an exiting worker process
+ * (both reuseport and non-reuseport listeners) as a fallback after
+ * ngx_xquic_intercom_exit().
+ */
 void
 ngx_http_xquic_close_reuseport_fd(ngx_cycle_t *cycle)
 {
     ngx_listening_t   *ls;
     ngx_uint_t         i = 0;
-    ngx_connection_t  *c;
 #if (T_DYRELOAD)
     ngx_listening_t  **lsp;
     ngx_uint_t         j = 0;
@@ -1958,31 +2048,10 @@ ngx_http_xquic_close_reuseport_fd(ngx_cycle_t *cycle)
 #endif
 
         if (ls[i].xquic
-            && ls[i].reuseport
             && ngx_process == NGX_PROCESS_WORKER
-            && ls[i].worker == ngx_worker) 
+            && (!ls[i].reuseport || ls[i].worker == ngx_worker))
         {
-            if (ls[i].fd == -1) {
-                continue;
-            }
-            c = ls[i].connection;
-            if (c) {
-                if (c->read && c->read->active) { /* Clean up the read event */
-                    if (ngx_event_flags & NGX_USE_EPOLL_EVENT) {
-                        ngx_del_event(c->read, NGX_READ_EVENT, 0);
-                    } else {
-                        ngx_del_event(c->read, NGX_READ_EVENT, NGX_CLOSE_EVENT);
-                    }   
-                }
-                ngx_free_connection(c);
-                c->fd = (ngx_socket_t) -1;
-            }
-
-            if (ngx_close_socket(ls[i].fd) == -1) {
-                ngx_log_error(NGX_LOG_EMERG, cycle->log, ngx_socket_errno,
-                        "|xquic|close fd failed,fd: %d, addr: %V|", ls[i].fd, &ls[i].addr_text);
-            }
-            ls[i].fd = (ngx_socket_t) -1;
+            ngx_xquic_close_listening(&ls[i], cycle->log);
         }
     }
 

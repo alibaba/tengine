@@ -297,6 +297,8 @@ ngx_http_v3_create_stream(ngx_http_xquic_connection_t *h3c, uint64_t stream_id)
     fc->buffered = 0;
     fc->sndlowat = 1;
     fc->tcp_nodelay = NGX_TCP_NODELAY_DISABLED;
+    fc->idle = 0;
+    fc->close = 0;
 
 
     /* create request */
@@ -374,8 +376,6 @@ ngx_http_v3_create_stream(ngx_http_xquic_connection_t *h3c, uint64_t stream_id)
     stream->request = r;
     stream->connection = h3c;
 
-    h3c->processing++;
-
     cln = ngx_http_cleanup_add(r, 0);
     if (cln == NULL) {
         goto free_request;
@@ -383,6 +383,18 @@ ngx_http_v3_create_stream(ngx_http_xquic_connection_t *h3c, uint64_t stream_id)
 
     cln->handler = ngx_http_v3_request_cleanup;
     cln->data = r->xqstream;
+
+    h3c->processing++;
+    h3c->active_streams++;
+    if (h3c->connection) {
+        h3c->connection->idle = 0;
+        if (!h3c->connection->error) {
+            h3c->connection->close = 0;
+            if (h3c->connection->read && h3c->connection->read->posted) {
+                ngx_delete_posted_event(h3c->connection->read);
+            }
+        }
+    }
 
     return stream;
 
@@ -1567,6 +1579,12 @@ ngx_http_v3_stream_free(ngx_http_v3_stream_t *h3_stream)
     h3_stream->next = h3c->free_streams;
     h3c->free_streams = h3_stream;        
     h3_stream->closed = 1;
+
+    if (h3c->active_streams > 0) {
+        h3c->active_streams--;
+    }
+
+    ngx_http_v3_check_idle_and_exit(h3c);
 }
 
 
@@ -1662,6 +1680,8 @@ ngx_http_v3_close_stream(ngx_http_v3_stream_t *h3_stream,
             ngx_http_v3_finalize_connection(h3c, NGX_XQUIC_CONN_NO_ERR);
             return;
         }
+
+        ngx_http_v3_check_idle_and_exit(h3c);
     }
 }
 

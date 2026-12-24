@@ -20,6 +20,8 @@ test_xquic_ssl_conf: test_xquic_ssl_conf.c ../../ngx_xquic_ssl_conf.h
 
 check: $(BINS)
 	@for b in $(BINS); do echo "==> $$b"; ./$$b || exit 1; done
+	@echo "==> test_xquic_reload_unit.py"
+	CC="$(CC)" python3 -m unittest discover -v -s . -p test_xquic_reload_unit.py
 
 clean:
 	rm -f $(BINS)
