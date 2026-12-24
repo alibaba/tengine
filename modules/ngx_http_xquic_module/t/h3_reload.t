@@ -75,8 +75,8 @@ http {
 
     xquic_ssl_certificate              %%TESTDIR%%/localhost.crt;
     xquic_ssl_certificate_key          %%TESTDIR%%/localhost.key;
-    xquic_intercom_socket_path         %%TESTDIR%%/xquic_intercom;
-    xquic_intercom_reload_socket_path  %%TESTDIR%%/xquic_reload;
+    xquic_intercom_socket_path         %%TESTDIR%%/xi;
+    xquic_intercom_reload_socket_path  %%TESTDIR%%/xr;
 
     server {
         listen 127.0.0.1:%%PORT_8991_UDP%% xquic reuseport;
@@ -135,7 +135,7 @@ my %old_pids = map { $_ => 1 } get_child_pids($master_pid);
 diag("master pid: $master_pid, initial worker pids: " . join(', ', sort keys %old_pids));
 
 # 2-3) `tengine -t` must succeed and preserve the running reload socket inode.
-my $reload_sock0 = "$d/xquic_reload#0";
+my $reload_sock0 = "$d/xr#0";
 my $ino_before = -e $reload_sock0 ? (stat($reload_sock0))[1] : undef;
 
 my $test_cmd = sh_quote($nginx_bin) . ' -t -p ' . sh_quote("$d/") . ' -c nginx.conf 2>&1';

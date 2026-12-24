@@ -529,6 +529,7 @@ ngx_xquic_prereload_worker_processes(ngx_cycle_t *cycle)
             || ngx_processes[i].pid == -1
             || ngx_processes[i].just_spawn
             || ngx_processes[i].exiting
+            || ngx_processes[i].exited
             || ngx_processes[i].channel[0] == -1)
         {
             continue;

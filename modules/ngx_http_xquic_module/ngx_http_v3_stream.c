@@ -297,6 +297,8 @@ ngx_http_v3_create_stream(ngx_http_xquic_connection_t *h3c, uint64_t stream_id)
     fc->buffered = 0;
     fc->sndlowat = 1;
     fc->tcp_nodelay = NGX_TCP_NODELAY_DISABLED;
+    fc->idle = 0;
+    fc->close = 0;
 
 
     /* create request */
@@ -386,6 +388,12 @@ ngx_http_v3_create_stream(ngx_http_xquic_connection_t *h3c, uint64_t stream_id)
     h3c->active_streams++;
     if (h3c->connection) {
         h3c->connection->idle = 0;
+        if (!h3c->connection->error) {
+            h3c->connection->close = 0;
+            if (h3c->connection->read && h3c->connection->read->posted) {
+                ngx_delete_posted_event(h3c->connection->read);
+            }
+        }
     }
 
     return stream;

@@ -26,6 +26,7 @@ typedef struct {
 
     ngx_int_t             worker_processes; /* Worker count; emit a warning if it changes across reload */
     ngx_uint_t            reload_expire_time; /* Expiration time for forwarding to the reload queue */
+    ngx_str_t             reload_socket_path; /* Bound reload socket prefix; must not change across reload */
 } ngx_xquic_intercom_ctx_t;
 
 

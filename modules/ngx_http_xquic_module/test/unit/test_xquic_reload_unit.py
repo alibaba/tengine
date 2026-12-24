@@ -85,6 +85,7 @@ def load_production_sources():
         "connection": ROOT / "src/core/ngx_connection.c",
         "xquic_mod": ROOT / "modules/ngx_http_xquic_module/ngx_http_xquic_module.c",
         "xquic_http": ROOT / "modules/ngx_http_xquic_module/ngx_http_xquic.c",
+        "v3_stream": ROOT / "modules/ngx_http_xquic_module/ngx_http_v3_stream.c",
         "xquic": ROOT / "modules/ngx_http_xquic_module/ngx_xquic.c",
         "xquic_recv": ROOT / "modules/ngx_http_xquic_module/ngx_xquic_recv.c",
         "intercom": ROOT / "modules/ngx_http_xquic_module/ngx_xquic_intercom.c",
@@ -149,12 +150,20 @@ def build_extracted_inc(sources):
             r"^static void\nngx_http_xquic_read_handler\(",
         ),
         extract_function(
+            sources["v3_stream"],
+            r"^static ngx_http_v3_stream_t \*\nngx_http_v3_create_stream\(",
+        ),
+        extract_function(
             sources["xquic"],
             r"^ngx_int_t\nngx_xquic_intercom_packet_dispatch\(",
         ),
         extract_function(
             sources["xquic_recv"],
             r"^void\nngx_xquic_recv_from_reload_intercom\(",
+        ),
+        extract_function(
+            sources["intercom"],
+            r"^static ngx_int_t\nngx_xquic_intercom_set_sun_path\(",
         ),
         extract_function(
             sources["intercom"],
@@ -189,9 +198,9 @@ def compile_and_run(inc_content):
             "-std=gnu99",
             "-Wall",
             "-Wextra",
+            *extra_cflags,
             "-Wno-unused-parameter",
             "-Werror",
-            *extra_cflags,
             "-I",
             str(build),
             str(HERE / "test_xquic_reload_unit.c"),
@@ -252,6 +261,34 @@ def check_master_worker_wiring(sources):
         raise AssertionError("worker cycle must invoke ngx_xquic_add_reload_intercom_socket_event()")
     if "c->read->handler = ngx_http_xquic_read_handler;" not in sources["xquic_http"]:
         raise AssertionError("xquic connection must install ngx_http_xquic_read_handler")
+    init_conf_fn = extract_function(
+        sources["xquic_mod"],
+        r"^static char \*\nngx_http_xquic_init_main_conf\(",
+    )
+    sun_checks = re.findall(
+        r"intercom_(?:reload_)?socket_path\.len\s*\+\s*NGX_INT32_LEN\s*\+\s*1\s*"
+        r">=\s*sizeof\(\(\(struct sockaddr_un \*\) 0\)->sun_path\)",
+        init_conf_fn,
+    )
+    if len(sun_checks) != 2:
+        raise AssertionError(
+            "ngx_http_xquic_init_main_conf must validate intercom socket paths against sun_path"
+        )
+    master_init_fn = extract_function(
+        sources["intercom"],
+        r"^ngx_int_t[ \t]*\nngx_xquic_intercom_master_init_ctx\(",
+    )
+    if not re.search(
+        r"if\s*\(\s*g_intercom_ctx->reload_socket_path\.len", master_init_fn
+    ):
+        raise AssertionError(
+            "ngx_xquic_intercom_master_init_ctx must guard reload_socket_path changes across reload"
+        )
+    raw_sun_copies = re.findall(r"ngx_memcpy\([^;]*sun_path", sources["intercom"])
+    if len(raw_sun_copies) != 1:
+        raise AssertionError(
+            "all sun_path writes in ngx_xquic_intercom.c must go through ngx_xquic_intercom_set_sun_path"
+        )
 
 
 class TestXquicReloadUnit(unittest.TestCase):
@@ -288,6 +325,25 @@ class TestXquicReloadUnit(unittest.TestCase):
                 "process_cycle",
                 "            ngx_xquic_add_reload_intercom_socket_event();",
                 "            /* omitted */",
+            ),
+            (
+                "init_main_conf omits sun_path length check",
+                "xquic_mod",
+                "    if (qmcf->intercom_reload_socket_path.len == 0\n"
+                "        || qmcf->intercom_reload_socket_path.len + NGX_INT32_LEN + 1\n"
+                "           >= sizeof(((struct sockaddr_un *) 0)->sun_path))",
+                "    if (0)",
+            ),
+            (
+                "master_init_ctx omits reload_socket_path change guard",
+                "intercom",
+                "        if (g_intercom_ctx->reload_socket_path.len\n"
+                "                != qmcf->intercom_reload_socket_path.len\n"
+                "            || ngx_strncmp(g_intercom_ctx->reload_socket_path.data,\n"
+                "                           qmcf->intercom_reload_socket_path.data,\n"
+                "                           qmcf->intercom_reload_socket_path.len)\n"
+                "               != 0)",
+                "        if (0)",
             ),
         ]
         for label, key, old, new in wiring_omissions:
@@ -394,6 +450,32 @@ class TestXquicReloadUnit(unittest.TestCase):
                 "            && pid != ((uint32_t) ngx_pid & 0x3fffff))",
                 "        if (0 && ngx_xquic_get_worker_id_pid_from_cid(packet, &worker_id, &pid)\n"
                 "            == NGX_OK && pid != (uint32_t) ngx_pid)",
+            ),
+            (
+                "ngx_xquic_prereload_worker_processes omits exited check",
+                "process_cycle",
+                "            || ngx_processes[i].exiting\n"
+                "            || ngx_processes[i].exited\n",
+                "            || ngx_processes[i].exiting\n",
+            ),
+            (
+                "ngx_xquic_intercom_set_sun_path allows off-by-one sun_path overflow",
+                "intercom",
+                "    if (len == 0 || len >= sizeof(addr->sun_path)) {",
+                "    if (len == 0 || len > sizeof(addr->sun_path)) {",
+            ),
+            (
+                "ngx_http_v3_create_stream omits fc->close = 0 reset",
+                "v3_stream",
+                "    fc->idle = 0;\n"
+                "    fc->close = 0;",
+                "    fc->idle = 0;",
+            ),
+            (
+                "ngx_http_v3_create_stream omits clearing transient h3c->connection->close",
+                "v3_stream",
+                "        if (!h3c->connection->error) {",
+                "        if (0 && !h3c->connection->error) {",
             ),
         ]
 

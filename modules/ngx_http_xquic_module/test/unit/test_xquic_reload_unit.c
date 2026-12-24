@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -94,6 +95,17 @@
 #define NGX_XQUIC_PACKET_DISPATCH_ERROR             NGX_ERROR
 #define NGX_XQUIC_DISPATCH_RELOAD_TIME              300
 
+#define NGX_HTTP_VERSION_30        3000
+#define NGX_HTTP_CONNECTION_CLOSE  1
+#define NGX_HTTP_INTERNAL_SERVER_ERROR 500
+#define NGX_TCP_NODELAY_DISABLED   1
+
+#define ngx_strlen(s)              strlen((const char *) (s))
+#define ngx_memcpy(dst, src, n)    memcpy((dst), (src), (n))
+#define ngx_str_set(str, text)                                                \
+    (str)->len = sizeof(text) - 1; (str)->data = (u_char *) text
+#define ngx_http_xquic_index(qmcf, sid) ((void) (qmcf), (ngx_uint_t) ((sid) & 7))
+
 #define NGX_ESRCH                  ESRCH
 #define ngx_errno                  errno
 #define ngx_socket_errno           errno
@@ -121,6 +133,7 @@ typedef void (*ngx_event_handler_pt)(ngx_event_t *ev);
 
 struct ngx_log_s {
     ngx_uint_t  log_level;
+    void       *data;
 };
 
 struct ngx_pool_s {
@@ -148,7 +161,9 @@ struct ngx_event_s {
     void                 *data;
     ngx_event_handler_pt  handler;
     ngx_log_t            *log;
+    unsigned              write:1;
     unsigned              active:1;
+    unsigned              ready:1;
     unsigned              timedout:1;
     unsigned              timer_set:1;
     unsigned              posted:1;
@@ -162,6 +177,11 @@ struct ngx_connection_s {
     ngx_listening_t *listening;
     ngx_log_t       *log;
     ngx_pool_t      *pool;
+    off_t            sent;
+    ngx_uint_t       requests;
+    unsigned         buffered:8;
+    unsigned         sndlowat:1;
+    unsigned         tcp_nodelay:2;
     unsigned         shared:1;
     unsigned         idle:1;
     unsigned         close:1;
@@ -226,14 +246,81 @@ typedef struct {
     uint8_t cid_buf[20];
 } xqc_cid_t;
 
+typedef struct ngx_xquic_list_node_s ngx_xquic_list_node_t;
+struct ngx_xquic_list_node_s {
+    void                  *entry;
+    ngx_xquic_list_node_t *next;
+};
+
+typedef struct ngx_http_v3_stream_s ngx_http_v3_stream_t;
+typedef struct ngx_http_request_s   ngx_http_request_t;
+
 typedef struct {
-    xqc_engine_t     *engine;
-    xqc_cid_t         dcid;
-    ngx_connection_t *connection;
-    ngx_uint_t        processing;
-    ngx_uint_t        active_streams;
-    unsigned          closing:1;
+    ngx_connection_t   *connection;
+    ngx_http_request_t *request;
+    ngx_http_request_t *current_request;
+} ngx_http_log_ctx_t;
+
+typedef void (*ngx_http_cleanup_pt)(void *data);
+
+typedef struct {
+    ngx_http_cleanup_pt  handler;
+    void                *data;
+} ngx_http_cleanup_t;
+
+typedef struct {
+    int  dummy;
+} ngx_buf_t;
+
+typedef struct {
+    int  dummy;
+} ngx_list_t;
+
+typedef struct {
+    ngx_list_t  headers;
+    ngx_uint_t  connection_type;
+} ngx_http_headers_in_t;
+
+typedef struct {
+    int  dummy;
+} ngx_table_elt_t;
+
+typedef struct {
+    size_t  client_header_buffer_size;
+} ngx_http_core_srv_conf_t;
+
+struct ngx_http_request_s {
+    ngx_pool_t            *pool;
+    ngx_connection_t      *connection;
+    ngx_str_t              http_protocol;
+    ngx_uint_t             http_version;
+    unsigned               valid_location:1;
+    ngx_buf_t             *header_in;
+    ngx_http_headers_in_t  headers_in;
+    ngx_http_v3_stream_t  *xqstream;
+};
+
+typedef struct {
+    xqc_engine_t            *engine;
+    xqc_cid_t                dcid;
+    ngx_pool_t              *pool;
+    ngx_connection_t        *connection;
+    void                    *http_connection;
+    ngx_connection_t        *free_fake_connections;
+    ngx_http_v3_stream_t    *free_streams;
+    ngx_xquic_list_node_t  **streams_index;
+    ngx_uint_t               processing;
+    ngx_uint_t               active_streams;
+    unsigned                 closing:1;
 } ngx_http_xquic_connection_t;
+
+struct ngx_http_v3_stream_s {
+    uint64_t                      id;
+    ngx_xquic_list_node_t        *list_node;
+    ngx_http_request_t           *request;
+    ngx_http_xquic_connection_t  *connection;
+    ngx_http_v3_stream_t         *next;
+};
 
 typedef struct {
     xqc_engine_t *xquic_engine;
@@ -305,9 +392,17 @@ static ngx_core_conf_t            g_ccf;
 static xqc_engine_t               g_engine;
 static ngx_http_xquic_main_conf_t g_qmcf;
 static int                        ngx_core_module = 0;
+static int                        ngx_http_core_module = 0;
 static int                        ngx_http_xquic_module = 0;
 static void                      *ngx_http_xquic_main_conf = NULL;
 static ngx_xquic_intercom_ctx_t  *g_intercom_ctx = NULL;
+static ngx_http_core_srv_conf_t   g_cscf = { 1024 };
+static ngx_http_request_t         g_fake_req;
+static ngx_buf_t                  g_fake_buf;
+static ngx_http_cleanup_t         g_fake_cln;
+static ngx_pool_t                 g_fake_req_pool;
+static u_char                     g_slab[16384];
+static size_t                     g_slab_off = 0;
 
 /* ---- Stubs and call counters ---- */
 
@@ -318,6 +413,8 @@ static ngx_uint_t g_last_del_event_flags = 999;
 static int g_del_timer_calls = 0;
 static int g_post_event_calls = 0;
 static ngx_event_t *g_last_posted_event = NULL;
+static int g_delete_posted_event_calls = 0;
+static ngx_event_t *g_last_deleted_posted_event = NULL;
 static int g_free_conn_calls = 0;
 static int g_close_conn_calls = 0;
 static int g_close_socket_calls = 0;
@@ -361,6 +458,8 @@ static ngx_signal_t signals[] = {
 };
 
 #define ngx_get_conf(conf_ctx, module) ((void) (conf_ctx), (void) (module), (void *) &g_ccf)
+#define ngx_http_get_module_srv_conf(r, module) \
+    ((void) (r), (void) (module), &g_cscf)
 #define ngx_http_cycle_get_module_main_conf(cycle, module) \
     ((void) (cycle), (void) (module), &g_qmcf)
 #define ngx_memzero(buf, n)            memset((buf), 0, (n))
@@ -524,6 +623,95 @@ ngx_post_event(ngx_event_t *ev, ngx_queue_t *q)
     ev->posted = 1;
     g_post_event_calls++;
     g_last_posted_event = ev;
+}
+
+static void
+ngx_delete_posted_event(ngx_event_t *ev)
+{
+    ev->posted = 0;
+    g_delete_posted_event_calls++;
+    g_last_deleted_posted_event = ev;
+}
+
+static void *
+ngx_palloc(ngx_pool_t *pool, size_t size)
+{
+    size_t  aligned;
+    void   *p;
+
+    (void) pool;
+    aligned = (size + 15) & ~(size_t) 15;
+    if (g_slab_off + aligned > sizeof(g_slab)) {
+        return NULL;
+    }
+    p = g_slab + g_slab_off;
+    g_slab_off += aligned;
+    return p;
+}
+
+static void *
+ngx_pcalloc(ngx_pool_t *pool, size_t size)
+{
+    void *p = ngx_palloc(pool, size);
+    if (p != NULL) {
+        memset(p, 0, size);
+    }
+    return p;
+}
+
+static void
+ngx_http_v3_close_stream_handler(ngx_event_t *ev)
+{
+    (void) ev;
+}
+
+static void
+ngx_http_v3_request_cleanup(void *data)
+{
+    (void) data;
+}
+
+static ngx_http_request_t *
+ngx_http_create_request(ngx_connection_t *c)
+{
+    memset(&g_fake_req, 0, sizeof(g_fake_req));
+    g_fake_req.pool = &g_fake_req_pool;
+    g_fake_req.connection = c;
+    return &g_fake_req;
+}
+
+static void
+ngx_http_free_request(ngx_http_request_t *r, ngx_int_t rc)
+{
+    (void) r;
+    (void) rc;
+}
+
+static ngx_buf_t *
+ngx_create_temp_buf(ngx_pool_t *pool, size_t size)
+{
+    (void) pool;
+    (void) size;
+    return &g_fake_buf;
+}
+
+static ngx_int_t
+ngx_list_init(ngx_list_t *list, ngx_pool_t *pool, ngx_uint_t n, size_t size)
+{
+    (void) list;
+    (void) pool;
+    (void) n;
+    (void) size;
+    return NGX_OK;
+}
+
+static ngx_http_cleanup_t *
+ngx_http_cleanup_add(ngx_http_request_t *r, size_t size)
+{
+    (void) r;
+    (void) size;
+    memset(&g_fake_cln, 0, sizeof(g_fake_cln));
+    return &g_fake_cln;
 }
 
 static ngx_int_t
@@ -711,6 +899,9 @@ reset_state(void)
     g_del_timer_calls = 0;
     g_post_event_calls = 0;
     g_last_posted_event = NULL;
+    g_delete_posted_event_calls = 0;
+    g_last_deleted_posted_event = NULL;
+    g_slab_off = 0;
     g_free_conn_calls = 0;
     g_close_conn_calls = 0;
     g_close_socket_calls = 0;
@@ -754,7 +945,7 @@ static void
 test_prereload_channel_broadcast(void)
 {
     reset_state();
-    ngx_last_process = 4;
+    ngx_last_process = 5;
 
     /* slot 0: live worker -> must receive NGX_CMD_XQUIC_PRERELOAD, stay exiting=0 */
     ngx_processes[0].pid = 1001;
@@ -775,6 +966,11 @@ test_prereload_channel_broadcast(void)
     ngx_processes[3].pid = 1003;
     ngx_processes[3].channel[0] = 33;
     ngx_processes[3].exiting = 0;
+
+    /* slot 4: exited child not yet reaped -> skipped to avoid EPIPE */
+    ngx_processes[4].pid = 1004;
+    ngx_processes[4].channel[0] = 34;
+    ngx_processes[4].exited = 1;
 
     ngx_xquic_prereload_worker_processes(&g_cycle);
 
@@ -1223,6 +1419,128 @@ test_packet_dispatch_and_cross_gen_pid_guard(void)
     CHECK(g_last_packet_process_conn == &ls_conn);
 }
 
+/* ---- Test 8: sun_path bounds check prevents stack/heap overflow ---- */
+static void
+test_intercom_sun_path_bounds(void)
+{
+    struct {
+        struct sockaddr_un  addr;
+        u_char              guard[32];
+    } box;
+    socklen_t  addrlen = 0;
+    u_char     path[256];
+    size_t     max_len = sizeof(box.addr.sun_path) - 1;
+    size_t     i;
+
+    reset_state();
+
+    /* Empty path must be rejected. */
+    memset(&box, 0x5a, sizeof(box));
+    CHECK(ngx_xquic_intercom_set_sun_path(&box.addr, &addrlen, (const u_char *) "", &g_log)
+          == NGX_ERROR);
+
+    /* Exact maximum path (sizeof(sun_path) - 1) must succeed and preserve NUL + guard. */
+    memset(path, 'a', max_len);
+    path[max_len] = '\0';
+    memset(&box, 0x5a, sizeof(box));
+    CHECK(ngx_xquic_intercom_set_sun_path(&box.addr, &addrlen, path, &g_log)
+          == NGX_OK);
+    CHECK(box.addr.sun_family == AF_UNIX);
+    CHECK(box.addr.sun_path[max_len] == '\0');
+    CHECK(addrlen == (socklen_t) (offsetof(struct sockaddr_un, sun_path) + max_len + 1));
+    for (i = 0; i < sizeof(box.guard); i++) {
+        CHECK(box.guard[i] == 0x5a);
+    }
+
+    /* Path of length == sizeof(sun_path) (no room for NUL) must be rejected without touching guard. */
+    memset(path, 'b', max_len + 1);
+    path[max_len + 1] = '\0';
+    memset(&box, 0x5a, sizeof(box));
+    CHECK(ngx_xquic_intercom_set_sun_path(&box.addr, &addrlen, path, &g_log)
+          == NGX_ERROR);
+    for (i = 0; i < sizeof(box.guard); i++) {
+        CHECK(box.guard[i] == 0x5a);
+    }
+}
+
+/* ---- Test 9: new stream must not inherit transient close/idle on exiting worker ---- */
+static void
+test_v3_create_stream_resets_transient_close_and_idle(void)
+{
+    ngx_http_xquic_connection_t  h3c;
+    ngx_connection_t             conn;
+    ngx_event_t                  rev;
+    ngx_pool_t                   pool;
+    ngx_xquic_list_node_t       *buckets[8];
+    ngx_http_v3_stream_t        *stream;
+    ngx_connection_t            *fc;
+
+    reset_state();
+    memset(&h3c, 0, sizeof(h3c));
+    memset(&conn, 0, sizeof(conn));
+    memset(&rev, 0, sizeof(rev));
+    memset(&pool, 0, sizeof(pool));
+    memset(buckets, 0, sizeof(buckets));
+
+    conn.fd = 77;
+    conn.log = &g_log;
+    conn.read = &rev;
+    rev.data = &conn;
+    rev.handler = ngx_http_xquic_read_handler;
+
+    h3c.pool = &pool;
+    h3c.connection = &conn;
+    h3c.streams_index = buckets;
+
+    /* Simulate exiting worker: handshake finished or prior stream ACKed sets idle=1,
+     * close=1 and posts conn.read, then HEADERS arrives in the same batch. */
+    ngx_exiting = 1;
+    ngx_http_v3_check_idle_and_exit(&h3c);
+    CHECK(conn.idle == 1);
+    CHECK(conn.close == 1);
+    CHECK(rev.posted == 1);
+
+    stream = ngx_http_v3_create_stream(&h3c, 4);
+    CHECK(stream != NULL);
+    fc = stream->request->connection;
+    CHECK(fc->idle == 0);
+    CHECK(fc->close == 0);
+    CHECK(conn.idle == 0);
+    CHECK(conn.close == 0);
+    CHECK(rev.posted == 0);
+    CHECK(g_delete_posted_event_calls == 1);
+    CHECK(g_last_deleted_posted_event == &rev);
+    CHECK(h3c.processing == 1);
+    CHECK(h3c.active_streams == 1);
+
+    /* Under forced worker_shutdown_timeout (conn.error == 1), conn.close must stay 1. */
+    reset_state();
+    memset(&h3c, 0, sizeof(h3c));
+    memset(&conn, 0, sizeof(conn));
+    memset(&rev, 0, sizeof(rev));
+    memset(buckets, 0, sizeof(buckets));
+    conn.fd = 78;
+    conn.log = &g_log;
+    conn.read = &rev;
+    conn.idle = 1;
+    conn.close = 1;
+    conn.error = 1;
+    rev.posted = 1;
+    h3c.pool = &pool;
+    h3c.connection = &conn;
+    h3c.streams_index = buckets;
+
+    stream = ngx_http_v3_create_stream(&h3c, 8);
+    CHECK(stream != NULL);
+    fc = stream->request->connection;
+    CHECK(fc->idle == 0);
+    CHECK(fc->close == 0);
+    CHECK(conn.idle == 0);
+    CHECK(conn.close == 1);
+    CHECK(rev.posted == 1);
+    CHECK(g_delete_posted_event_calls == 0);
+}
+
 int
 main(void)
 {
@@ -1233,6 +1551,8 @@ main(void)
     test_close_listening_sockets_preserves_xquic_fds();
     test_idle_drain_and_shutdown_timeout();
     test_packet_dispatch_and_cross_gen_pid_guard();
+    test_intercom_sun_path_bounds();
+    test_v3_create_stream_resets_transient_close_and_idle();
 
     if (g_failures != 0) {
         fprintf(stderr, "%d test assertion(s) failed\n", g_failures);

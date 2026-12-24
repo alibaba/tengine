@@ -1370,6 +1370,34 @@ ngx_http_xquic_init_main_conf(ngx_conf_t *cf, void *conf)
         qmcf->intercom_reload_socket_path.len = sizeof(NGX_XQUIC_DEFAULT_RELOAD_SOCKET_PATH) - 1;
     }
 
+    if (qmcf->intercom_socket_path.len == 0
+        || qmcf->intercom_socket_path.len + NGX_INT32_LEN + 1
+           >= sizeof(((struct sockaddr_un *) 0)->sun_path))
+    {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "|xquic|xquic_intercom_socket_path is empty or too long "
+                           "(len=%uz, max=%uz): \"%V\"|",
+                           qmcf->intercom_socket_path.len,
+                           sizeof(((struct sockaddr_un *) 0)->sun_path)
+                           - NGX_INT32_LEN - 2,
+                           &qmcf->intercom_socket_path);
+        return NGX_CONF_ERROR;
+    }
+
+    if (qmcf->intercom_reload_socket_path.len == 0
+        || qmcf->intercom_reload_socket_path.len + NGX_INT32_LEN + 1
+           >= sizeof(((struct sockaddr_un *) 0)->sun_path))
+    {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "|xquic|xquic_intercom_reload_socket_path is empty or too long "
+                           "(len=%uz, max=%uz): \"%V\"|",
+                           qmcf->intercom_reload_socket_path.len,
+                           sizeof(((struct sockaddr_un *) 0)->sun_path)
+                           - NGX_INT32_LEN - 2,
+                           &qmcf->intercom_reload_socket_path);
+        return NGX_CONF_ERROR;
+    }
+
     /*
      * The certificate, its key and the session ticket key are read by the
      * xquic engine, in the worker, long after this point. They used to default
