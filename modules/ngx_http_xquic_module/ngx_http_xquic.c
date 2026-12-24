@@ -1173,7 +1173,7 @@ ngx_http_xquic_close_connection(ngx_connection_t *c)
     ngx_http_xquic_connection_t     *qc = c->data;
     if (qc == NULL || qc->engine == NULL) {
         ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, 0, 
-                      "|xquic|gx_http_xquic_close_connection qc or engine NULL|");
+                      "|xquic|ngx_http_xquic_close_connection qc or engine NULL|");
         return;
     }
     
@@ -1181,6 +1181,23 @@ ngx_http_xquic_close_connection(ngx_connection_t *c)
     if (ret != NGX_OK) {
         ngx_log_error(NGX_LOG_ERR, ngx_cycle->log, 0,
                       "|xquic|xquic connection close error|");
+        return;
+    }
+
+    xqc_engine_main_logic(qc->engine);
+}
+
+
+static void
+ngx_http_xquic_read_handler(ngx_event_t *rev)
+{
+    ngx_connection_t  *c;
+
+    c = rev->data;
+
+    if (c->close) {
+        c->read->handler = ngx_http_empty_handler;
+        ngx_http_xquic_close_connection(c);
     }
 }
 
@@ -1552,8 +1569,8 @@ ngx_http_xquic_init_connection(ngx_http_xquic_connection_t *qc)
     c->log_error = NGX_ERROR_INFO;
 
     c->data = qc;
-    c->read->handler = ngx_http_empty_handler; /* The fd in this connection is shared; packets are received by the listen connection,
-                                                  so the read handler is set to empty here */    
+    /* Packets are received by the listen connection; handle shutdown close events. */
+    c->read->handler = ngx_http_xquic_read_handler;
 
     return NGX_OK;
 }

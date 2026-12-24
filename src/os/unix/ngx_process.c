@@ -444,11 +444,25 @@ ngx_signal_handler(int signo, siginfo_t *siginfo, void *ucontext)
             action = ", reopening logs";
             break;
 
+#if (T_NGX_XQUIC)
+        case ngx_signal_value(NGX_RECONFIGURE_SIGNAL):
+            ngx_quit = 1;
+            ngx_reconfigure = 1;
+            ngx_xquic_read_reload_queue_flag = 1;
+            action = ", shutting down for reload";
+            break;
+
+        case ngx_signal_value(NGX_CHANGEBIN_SIGNAL):
+        case SIGIO:
+            action = ", ignoring";
+            break;
+#else
         case ngx_signal_value(NGX_RECONFIGURE_SIGNAL):
         case ngx_signal_value(NGX_CHANGEBIN_SIGNAL):
         case SIGIO:
             action = ", ignoring";
             break;
+#endif
         }
 
         break;

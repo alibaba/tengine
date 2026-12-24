@@ -1078,6 +1078,40 @@ ngx_close_listening_sockets(ngx_cycle_t *cycle)
     ls = cycle->listening.elts;
     for (i = 0; i < cycle->listening.nelts; i++) {
 
+#if (T_NGX_XQUIC)
+        if (ls[i].xquic) {
+            if (ls[i].fd == (ngx_socket_t) -1) {
+                continue;
+            }
+
+            if (ngx_process == NGX_PROCESS_WORKER
+                && (!ls[i].reuseport || ls[i].worker == ngx_worker))
+            {
+                c = ls[i].connection;
+                if (c && c->read) {
+                    if (c->read->active) {
+                        if (ngx_event_flags & NGX_USE_EPOLL_EVENT) {
+                            ngx_del_event(c->read, NGX_READ_EVENT, 0);
+                        } else {
+                            ngx_del_event(c->read, NGX_READ_EVENT,
+                                          NGX_CLOSE_EVENT);
+                        }
+                    }
+
+                    if (c->read->timer_set) {
+                        ngx_del_timer(c->read);
+                    }
+                }
+                /*
+                 * Keep the UDP listening fd open while the exiting worker
+                 * drains active QUIC connections; packets forwarded via the
+                 * reload intercom socket still reply through this fd.
+                 */
+                continue;
+            }
+        }
+#endif
+
         c = ls[i].connection;
 
         if (c) {
@@ -1108,13 +1142,6 @@ ngx_close_listening_sockets(ngx_cycle_t *cycle)
             if (c->read->timer_set) {
                 ngx_del_timer(c->read);
             }
-
-#if (T_NGX_XQUIC)
-            if (ls[i].xquic && ngx_process == NGX_PROCESS_WORKER) {
-                /* stop reading, but old connections still send via this fd */
-                continue;
-            }
-#endif
 
             ngx_free_connection(c);
 

@@ -336,9 +336,6 @@ ngx_xquic_intercom_master_init_ctx(ngx_cycle_t *cycle)
     }
     i = 0;
     if (g_intercom_ctx) {
-        /* reload: new workers forward packets of old connections to old workers */
-        ngx_xquic_reload_flag = 1;
-
         if (ccf->worker_processes != g_intercom_ctx->worker_processes) {
             ngx_log_error(NGX_LOG_ERR, cycle->log, 0, 
                           "|xquic|reload worker_processes number error|before reload:%d, after reload:%d|",
@@ -475,17 +472,57 @@ ngx_xquic_intercom_init(ngx_cycle_t *cycle, void *engine)
 
 
 void
-ngx_xquic_intercom_exit()
+ngx_xquic_intercom_exit(void)
 {
+    ngx_uint_t         i;
+    ngx_listening_t   *ls, **lsp;
+    ngx_connection_t  *c;
+
     if (g_intercom_ctx) {
         if (g_intercom_ctx->connection) {
             ngx_close_connection(g_intercom_ctx->connection);
             g_intercom_ctx->connection = NULL;
         }
         if (g_intercom_ctx->reload_conn) {
+            if (g_intercom_ctx->reload_conn->read
+                && g_intercom_ctx->reload_conn->read->active)
+            {
+                ngx_del_event(g_intercom_ctx->reload_conn->read,
+                              NGX_READ_EVENT, 0);
+            }
             /* shared=1 keeps the master-owned fd open while releasing the slot */
             ngx_close_connection(g_intercom_ctx->reload_conn);
             g_intercom_ctx->reload_conn = NULL;
+        }
+        lsp = (ngx_listening_t **) g_intercom_ctx->xquic_ls.elts;
+        for (i = 0; i < g_intercom_ctx->xquic_ls.nelts; i++) {
+            ls = lsp[i];
+            if (ls == NULL || ls->fd == (ngx_socket_t) -1) {
+                continue;
+            }
+            c = ls->connection;
+            if (c) {
+                if (c->read && c->read->active) {
+                    if (ngx_event_flags & NGX_USE_EPOLL_EVENT) {
+                        ngx_del_event(c->read, NGX_READ_EVENT, 0);
+                    } else {
+                        ngx_del_event(c->read, NGX_READ_EVENT, NGX_CLOSE_EVENT);
+                    }
+                }
+                if (c->read && c->read->timer_set) {
+                    ngx_del_timer(c->read);
+                }
+                ngx_free_connection(c);
+                c->fd = (ngx_socket_t) -1;
+                ls->connection = NULL;
+            }
+            if (ngx_close_socket(ls->fd) == -1) {
+                ngx_log_error(NGX_LOG_EMERG, g_intercom_ctx->log,
+                              ngx_socket_errno,
+                              "|xquic|close fd failed, fd: %d, addr: %V|",
+                              ls->fd, &ls->addr_text);
+            }
+            ls->fd = (ngx_socket_t) -1;
         }
         ngx_destroy_pool(g_intercom_ctx->pool);
         g_intercom_ctx = NULL;
@@ -711,7 +748,7 @@ finish_recv:
 }
 
 void 
-ngx_xquic_add_reload_intercom_socket_event()
+ngx_xquic_add_reload_intercom_socket_event(void)
 {
     ngx_event_t         *rev;
     if (g_intercom_ctx) {
@@ -722,7 +759,7 @@ ngx_xquic_add_reload_intercom_socket_event()
         } 
         if (g_intercom_ctx->reload_conn) {
             rev = g_intercom_ctx->reload_conn->read;
-            if (rev) {
+            if (rev && !rev->active) {
                 if (ngx_add_event(rev, NGX_READ_EVENT, 0) != NGX_OK) {
                     ngx_log_error(NGX_LOG_EMERG, g_intercom_ctx->log, 0,
                                   "|xquic|add reload intercom event read error|");

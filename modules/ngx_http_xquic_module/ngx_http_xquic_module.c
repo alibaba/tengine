@@ -1556,12 +1556,12 @@ ngx_http_xquic_module_init(ngx_cycle_t *cycle)
         /* if nginx.conf without http {} then xquic main conf equal null */
         return NGX_OK;
     }
-    
+
     if (ngx_test_config) {
-        /* do not take over the reload sockets of a running instance */
+        /* do not unlink/rebind reload sockets of a running instance */
         return NGX_OK;
     }
-
+    
     if (ngx_xquic_intercom_master_init_ctx(cycle) == NGX_ERROR) {
         ngx_log_error(NGX_LOG_ERR, cycle->log, 0, 
                 "|xquic|ngx_http_xquic_module_init intercom init error|");
@@ -1963,9 +1963,8 @@ ngx_http_xquic_close_reuseport_fd(ngx_cycle_t *cycle)
 #endif
 
         if (ls[i].xquic
-            && ls[i].reuseport
             && ngx_process == NGX_PROCESS_WORKER
-            && ls[i].worker == ngx_worker) 
+            && (!ls[i].reuseport || ls[i].worker == ngx_worker))
         {
             if (ls[i].fd == -1) {
                 continue;
@@ -1979,8 +1978,12 @@ ngx_http_xquic_close_reuseport_fd(ngx_cycle_t *cycle)
                         ngx_del_event(c->read, NGX_READ_EVENT, NGX_CLOSE_EVENT);
                     }   
                 }
+                if (c->read && c->read->timer_set) {
+                    ngx_del_timer(c->read);
+                }
                 ngx_free_connection(c);
                 c->fd = (ngx_socket_t) -1;
+                ls[i].connection = NULL;
             }
 
             if (ngx_close_socket(ls[i].fd) == -1) {

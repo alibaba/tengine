@@ -24,6 +24,9 @@
 #if (T_NGX_HAVE_XUDP)
 #define NGX_CMD_UNBIND_XDP     7
 #endif
+#if (T_NGX_XQUIC)
+#define NGX_CMD_RECONF         8
+#endif
 
 
 #define NGX_PROCESS_SINGLE     0
@@ -73,6 +76,10 @@ extern sig_atomic_t    ngx_noaccept;
 extern sig_atomic_t    ngx_reconfigure;
 extern sig_atomic_t    ngx_reopen;
 extern sig_atomic_t    ngx_change_binary;
+#if (T_NGX_XQUIC)
+extern ngx_uint_t      ngx_xquic_reload_flag;
+extern sig_atomic_t    ngx_xquic_read_reload_queue_flag;
+#endif
 
 
 #endif /* _NGX_PROCESS_CYCLE_H_INCLUDED_ */

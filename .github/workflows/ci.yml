@@ -45,7 +45,7 @@ jobs:
          CC: ${{ matrix.compiler.CC }}
        run: |
          make -C modules/ngx_http_upstream_check_module/tests
-     - name: xquic key file and certificate conf unit tests
+     - name: xquic key file, certificate conf and reload unit tests
        env:
          CC: ${{ matrix.compiler.CC }}
        run: |

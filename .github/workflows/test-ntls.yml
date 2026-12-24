@@ -169,6 +169,14 @@ jobs:
             modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes.py \
             --binary /usr/local/tengine/sbin/tengine \
             --lua-package-path "$lualib/?.lua;$lualib/?/init.lua;;"
+      - name: HTTP/3 graceful reload with aioquic
+        working-directory: tengine
+        run: |
+          lualib=/usr/local/lib/lua
+          "${RUNNER_TEMP}/http3-client/bin/python" \
+            modules/ngx_http_xquic_module/test/test_h3_reload.py \
+            --binary /usr/local/tengine/sbin/tengine \
+            --lua-package-path "$lualib/?.lua;$lualib/?/init.lua;;"
       - name: run xquic test cases
         working-directory: tengine
         env:

@@ -15,10 +15,6 @@
 #define NGX_PIPE_STILL_NEEDED     0x02
 #endif
 
-#if (T_NGX_XQUIC)
-extern void ngx_xquic_add_reload_intercom_socket_event();
-#endif
-
 static void ngx_start_worker_processes(ngx_cycle_t *cycle, ngx_int_t n,
     ngx_int_t type);
 static void ngx_start_cache_manager_processes(ngx_cycle_t *cycle,
@@ -35,11 +31,20 @@ static void ngx_cache_manager_process_cycle(ngx_cycle_t *cycle, void *data);
 static void ngx_cache_manager_process_handler(ngx_event_t *ev);
 static void ngx_cache_loader_process_handler(ngx_event_t *ev);
 
+#if (T_NGX_XQUIC)
+extern void ngx_xquic_add_reload_intercom_socket_event(void);
+extern void ngx_http_xquic_close_reuseport_fd(ngx_cycle_t *cycle);
+#endif
+
 
 ngx_uint_t    ngx_process;
 ngx_uint_t    ngx_worker;
 ngx_pid_t     ngx_pid;
 ngx_pid_t     ngx_parent;
+#if (T_NGX_XQUIC)
+ngx_uint_t    ngx_xquic_reload_flag = 0;
+sig_atomic_t  ngx_xquic_read_reload_queue_flag = 0;
+#endif
 
 sig_atomic_t  ngx_reap;
 sig_atomic_t  ngx_sigio;
@@ -138,6 +143,9 @@ ngx_master_process_cycle(ngx_cycle_t *cycle)
 
     ccf = (ngx_core_conf_t *) ngx_get_conf(cycle->conf_ctx, ngx_core_module);
 
+#if (T_NGX_XQUIC)
+    ngx_xquic_reload_flag = 0;
+#endif
     ngx_start_worker_processes(cycle, ccf->worker_processes,
                                NGX_PROCESS_RESPAWN);
     ngx_start_cache_manager_processes(cycle, 0);
@@ -206,16 +214,27 @@ ngx_master_process_cycle(ngx_cycle_t *cycle)
                 cycle = (ngx_cycle_t *) ngx_cycle;
                 ccf = (ngx_core_conf_t *) ngx_get_conf(cycle->conf_ctx,
                                                        ngx_core_module);
+#if (T_NGX_XQUIC)
+                ngx_xquic_reload_flag = 1;
+#endif
                 ngx_start_worker_processes(cycle, ccf->worker_processes,
                                            NGX_PROCESS_JUST_RESPAWN);
+#if (T_NGX_XQUIC)
+                ngx_xquic_reload_flag = 0;
+#endif
                 ngx_start_cache_manager_processes(cycle, 1);
 
                 /* allow new processes to start */
                 ngx_msleep(100);
 
                 live = 1;
+#if (T_NGX_XQUIC)
+                ngx_signal_worker_processes(cycle,
+                                        ngx_signal_value(NGX_RECONFIGURE_SIGNAL));
+#else
                 ngx_signal_worker_processes(cycle,
                                         ngx_signal_value(NGX_SHUTDOWN_SIGNAL));
+#endif
             }
         }
 #endif
@@ -281,8 +300,14 @@ ngx_master_process_cycle(ngx_cycle_t *cycle)
             ngx_cycle = cycle;
             ccf = (ngx_core_conf_t *) ngx_get_conf(cycle->conf_ctx,
                                                    ngx_core_module);
+#if (T_NGX_XQUIC)
+            ngx_xquic_reload_flag = 1;
+#endif
             ngx_start_worker_processes(cycle, ccf->worker_processes,
                                        NGX_PROCESS_JUST_RESPAWN);
+#if (T_NGX_XQUIC)
+            ngx_xquic_reload_flag = 0;
+#endif
             ngx_start_cache_manager_processes(cycle, 1);
 
 #if (NGX_PROCS)
@@ -296,8 +321,13 @@ ngx_master_process_cycle(ngx_cycle_t *cycle)
 #if (T_PIPES)
             close_old_pipe = 1;
 #endif
+#if (T_NGX_XQUIC)
+            ngx_signal_worker_processes(cycle,
+                                        ngx_signal_value(NGX_RECONFIGURE_SIGNAL));
+#else
             ngx_signal_worker_processes(cycle,
                                         ngx_signal_value(NGX_SHUTDOWN_SIGNAL));
+#endif
         }
 
         if (ngx_restart) {
@@ -525,6 +555,12 @@ ngx_signal_worker_processes(ngx_cycle_t *cycle, int signo)
         break;
 #endif
 
+#if (T_NGX_XQUIC)
+    case ngx_signal_value(NGX_RECONFIGURE_SIGNAL):
+        ch.command = NGX_CMD_RECONF;
+        break;
+#endif
+
     default:
         ch.command = 0;
     }
@@ -556,7 +592,11 @@ ngx_signal_worker_processes(ngx_cycle_t *cycle, int signo)
         }
 
         if (ngx_processes[i].exiting
-            && signo == ngx_signal_value(NGX_SHUTDOWN_SIGNAL))
+            && (signo == ngx_signal_value(NGX_SHUTDOWN_SIGNAL)
+#if (T_NGX_XQUIC)
+                || signo == ngx_signal_value(NGX_RECONFIGURE_SIGNAL)
+#endif
+                ))
         {
             continue;
         }
@@ -839,15 +879,18 @@ ngx_worker_process_cycle(ngx_cycle_t *cycle, void *data)
             if (!ngx_exiting) {
                 ngx_exiting = 1;
                 ngx_set_shutdown_timer(cycle);
-#if (T_NGX_XQUIC)
-                /* receive packets of old connections from new workers */
-                ngx_xquic_add_reload_intercom_socket_event();
-#endif
                 ngx_close_listening_sockets(cycle);
                 ngx_close_idle_connections(cycle);
                 ngx_event_process_posted(cycle, &ngx_posted_events);
             }
         }
+
+#if (T_NGX_XQUIC)
+        if (ngx_xquic_read_reload_queue_flag) {
+            ngx_xquic_add_reload_intercom_socket_event();
+            ngx_xquic_read_reload_queue_flag = 0;
+        }
+#endif
 
         if (ngx_reopen) {
             ngx_reopen = 0;
@@ -1077,6 +1120,10 @@ ngx_worker_process_exit(ngx_cycle_t *cycle)
         }
     }
 
+#if (T_NGX_XQUIC)
+    ngx_http_xquic_close_reuseport_fd(cycle);
+#endif
+
     if (ngx_exiting && !ngx_terminate) {
         c = cycle->connections;
         for (i = 0; i < cycle->connection_n; i++) {
@@ -1181,6 +1228,14 @@ ngx_channel_handler(ngx_event_t *ev)
                        "channel command: %ui", ch.command);
 
         switch (ch.command) {
+
+#if (T_NGX_XQUIC)
+        case NGX_CMD_RECONF:
+            ngx_quit = 1;
+            ngx_reconfigure = 1;
+            ngx_xquic_read_reload_queue_flag = 1;
+            break;
+#endif
 
         case NGX_CMD_QUIT:
             ngx_quit = 1;

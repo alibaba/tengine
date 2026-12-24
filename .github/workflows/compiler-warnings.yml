@@ -262,3 +262,7 @@ jobs:
            modules/ngx_http_xquic_module/test/test_tls_repeated_handshakes.py \
            --binary "$PWD/objs/nginx" \
            --lua-package-path "$lualib/?.lua;$lualib/?/init.lua;;"
+         "${RUNNER_TEMP}/http3-client/bin/python" \
+           modules/ngx_http_xquic_module/test/test_h3_reload.py \
+           --binary "$PWD/objs/nginx" \
+           --lua-package-path "$lualib/?.lua;$lualib/?/init.lua;;"
