@@ -160,6 +160,13 @@ static ngx_command_t   ngx_http_reqstat_commands[] = {
       0,
       NULL },
 
+    { ngx_string("req_status_show_json"),
+      NGX_HTTP_LOC_CONF|NGX_CONF_FLAG,
+      ngx_conf_set_flag_slot,
+      NGX_HTTP_LOC_CONF_OFFSET,
+      offsetof(ngx_http_reqstat_conf_t, show_json),
+      NULL },
+
     { ngx_string("req_status_show_field"),
       NGX_HTTP_LOC_CONF|NGX_CONF_1MORE,
       ngx_http_reqstat_show_field,
@@ -241,6 +248,7 @@ ngx_http_reqstat_create_loc_conf(ngx_conf_t *cf)
     }
 
     conf->lazy = NGX_CONF_UNSET;
+    conf->show_json = NGX_CONF_UNSET;
     conf->bypass = NGX_CONF_UNSET_PTR;
     conf->monitor = NGX_CONF_UNSET_PTR;
     conf->display = NGX_CONF_UNSET_PTR;
@@ -259,6 +267,7 @@ ngx_http_reqstat_merge_loc_conf(ngx_conf_t *cf, void *parent,
     ngx_http_reqstat_conf_t      *prev = parent;
 
     ngx_conf_merge_value(conf->lazy, prev->lazy, 0);
+    ngx_conf_merge_value(conf->show_json, prev->show_json, 0);
     ngx_conf_merge_ptr_value(conf->bypass, prev->bypass, NULL);
     ngx_conf_merge_ptr_value(conf->monitor, prev->monitor, NULL);
     ngx_conf_merge_ptr_value(conf->display, prev->display, NULL);
@@ -1112,6 +1121,7 @@ ngx_http_reqstat_log_handler(ngx_http_request_t *r)
 static ngx_int_t
 ngx_http_reqstat_show_handler(ngx_http_request_t *r)
 {
+    size_t                        len, size, fields;
     ngx_int_t                     rc, *user, index;
     ngx_buf_t                    *b;
     ngx_uint_t                    i, j;
@@ -1133,6 +1143,10 @@ ngx_http_reqstat_show_handler(ngx_http_request_t *r)
         return ngx_http_send_header(r);
     }
 
+    if (rlcf->show_json) {
+        ngx_str_set(&r->headers_out.content_type, "application/json");
+    }
+
     r->headers_out.status = NGX_HTTP_OK;
     ngx_http_clear_content_length(r);
 
@@ -1141,6 +1155,7 @@ ngx_http_reqstat_show_handler(ngx_http_request_t *r)
         return rc;
     }
 
+    fields = rlcf->user_select ? rlcf->user_select->nelts : NGX_HTTP_REQSTAT_MAX;
     shm_zone = display->elts;
 
     cl = &out.next;
@@ -1164,23 +1179,33 @@ ngx_http_reqstat_show_handler(ngx_http_request_t *r)
                 return NGX_HTTP_INTERNAL_SERVER_ERROR;
             }
 
-            b = ngx_calloc_buf(r->pool);
+            len = node->len;
+            size = 512;
+            if (rlcf->show_json) {
+                /* A control byte can expand to six bytes in a JSON string. */
+                size = sizeof("[[\"\",") - 1 + 6 * len
+                       + fields * (NGX_ATOMIC_T_LEN + 1);
+            }
+
+            b = ngx_create_temp_buf(r->pool, size);
             if (b == NULL) {
                 return NGX_HTTP_INTERNAL_SERVER_ERROR;
             }
 
             tl->buf = b;
-            b->start = ngx_pcalloc(r->pool, 512);
-            if (b->start == NULL) {
-                return NGX_HTTP_INTERNAL_SERVER_ERROR;
+
+            if (rlcf->show_json) {
+                *b->last++ = (cl == &out.next) ? '[' : ',';
+                *b->last++ = '[';
+                *b->last++ = '"';
+                b->last = (u_char *) ngx_escape_json(b->last, node->data, len);
+                *b->last++ = '"';
+                *b->last++ = ',';
+
+            } else {
+                b->last = ngx_slprintf(b->last, b->end, "%*s,", len, node->data);
             }
 
-            b->end = b->start + 512;
-            b->last = b->pos = b->start;
-            b->temporary = 1;
-
-            b->last = ngx_slprintf(b->last, b->end, "%*s,",
-                                   (size_t) node->len, node->data);
             if (rlcf->user_select) {
                 user = rlcf->user_select->elts;
                 for (j = 0; j < rlcf->user_select->nelts; j++) {
@@ -1215,7 +1240,7 @@ ngx_http_reqstat_show_handler(ngx_http_request_t *r)
                 }
             }
 
-            *(b->last - 1) = '\n';
+            *(b->last - 1) = rlcf->show_json ? ']' : '\n';
 
             tl->next = NULL;
             *cl = tl;
@@ -1231,6 +1256,12 @@ ngx_http_reqstat_show_handler(ngx_http_request_t *r)
     tl->buf = ngx_calloc_buf(r->pool);
     if (tl->buf == NULL) {
         return NGX_HTTP_INTERNAL_SERVER_ERROR;
+    }
+
+    if (rlcf->show_json) {
+        tl->buf->pos = (u_char *) ((cl == &out.next) ? "[]\n" : "]\n");
+        tl->buf->last = tl->buf->pos + ngx_strlen(tl->buf->pos);
+        tl->buf->memory = 1;
     }
 
     tl->buf->last_buf = 1;

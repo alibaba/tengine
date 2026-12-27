@@ -69,6 +69,7 @@ struct ngx_http_reqstat_rbnode_s {
 
 typedef struct {
     ngx_flag_t                   lazy;
+    ngx_flag_t                   show_json;
     ngx_array_t                 *monitor;
     ngx_array_t                 *display;
     ngx_array_t                 *bypass;

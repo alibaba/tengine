@@ -144,6 +144,21 @@ req_status_show
 按格式返回统计结果。可指定返回部分目标的统计结果。
 
 
+req_status_show_json
+-------------------------------
+
+**Syntax**: *req_status_show_json on|off*
+
+**Default**: *off*
+
+**Context**: *loc*
+
+开启 `req_status_show_json on;` 后，`req_status_show` 以 `application/json` 格式返回二维数组。
+每行的第一个元素为字符串类型的键，其余元素为数值类型的计数器，顺序与 CSV 输出一致。
+例如，配置 `req_status_show_field req_total http_200;` 后，返回结果可以是
+`[["example.org",12,10]]`。共享内存区为空时返回 `[]`。
+
+
 req_status_show_field
 -------------------------------
 **Syntax**: *req_status_show_field field_name1 [field_name2 [field_name3 [...]]]*

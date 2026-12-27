@@ -156,6 +156,22 @@ req_status_show
 Display the status information. You can specify zones to display.
 
 
+req_status_show_json
+-------------------------------
+
+**Syntax**: *req_status_show_json on|off*
+
+**Default**: *off*
+
+**Context**: *loc*
+
+With `req_status_show_json on;`, `req_status_show` returns an array of rows
+as `application/json`. Each row starts with the key as a string, followed by
+the numeric counters in the same order as the CSV output. For example, with
+`req_status_show_field req_total http_200;` a response might be
+`[["example.org",12,10]]`. An empty zone returns `[]`.
+
+
 req_status_show_field
 -------------------------------
 **Syntax**: *req_status_show_field field_name1 [field_name2 [field_name3 [...]]]*
