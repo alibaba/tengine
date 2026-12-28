@@ -1,23 +1,39 @@
 #!/usr/bin/perl
 
-# Tests for req_status_show_json.
+# Tests for req_status_show_format.
+
+###############################################################################
 
 use warnings;
 use strict;
 
 use Test::More;
-use JSON::PP qw/decode_json/;
+
+use Socket qw/ CRLF /;
 
 BEGIN { use FindBin; chdir($FindBin::Bin); }
 
 use lib 'lib';
-use Test::Nginx;
+use Test::Nginx qw/ :DEFAULT http_content /;
 
-my $t = Test::Nginx->new()->has('reqstat')->plan(6);
+###############################################################################
 
-$t->write_file_expand('nginx.conf', <<'EOF');
+select STDERR; $| = 1;
+select STDOUT; $| = 1;
+
+eval { require JSON::PP; };
+plan(skip_all => "JSON::PP not installed") if $@;
+
+eval { require IO::Uncompress::Gunzip; };
+plan(skip_all => "IO::Uncompress::Gunzip not installed") if $@;
+
+my $t = Test::Nginx->new()->has(qw/http reqstat gzip/)->plan(36);
+
+my $conf = <<'EOC';
 
 %%TEST_GLOBALS%%
+
+daemon off;
 
 events {
 }
@@ -27,7 +43,15 @@ http {
 
     req_status_zone requests "$http_x_key" 1M;
     req_status_zone_key_length requests 640;
-    req_status_zone_add_indicator requests $arg_value;
+    req_status_zone_add_indicator requests $arg_value $arg_other;
+
+    req_status_zone uris "$uri" 1M;
+    req_status_zone_key_length uris 32;
+
+    req_status_show_format %%FORMAT%%;
+
+    gzip_types application/json;
+    gzip_min_length 0;
 
     server {
         listen 127.0.0.1:8080;
@@ -36,45 +60,232 @@ http {
             req_status requests;
         }
 
+        location /uri/ {
+            req_status uris;
+            alias %%TESTDIR%%/;
+        }
+
         location /csv {
             req_status_show requests;
             req_status_show_field req_total $arg_value;
+            req_status_show_format csv;
         }
 
         location /json {
             req_status_show requests;
-            req_status_show_field req_total $arg_value;
-            req_status_show_json on;
+            req_status_show_field req_total $arg_value req_total;
         }
 
         location /all {
             req_status_show requests;
-            req_status_show_json on;
+        }
+
+        location /uris {
+            req_status_show uris;
+            req_status_show_field req_total;
+        }
+
+        location /zones {
+            req_status_show uris requests;
+            req_status_show_field req_total $arg_other;
+        }
+
+        location /used {
+            req_status_show;
+        }
+
+        location /gzip {
+            gzip on;
+            req_status_show requests;
+        }
+    }
+
+    server {
+        listen 127.0.0.1:8081;
+        req_status_show_format csv;
+
+        location / {
+            req_status_show requests;
+            req_status_show_field req_total;
         }
     }
 }
 
-EOF
+EOC
+
+(my $good = $conf) =~ s/%%FORMAT%%/json/;
+(my $bad = $conf) =~ s/%%FORMAT%%/xml/;
 
 $t->write_file('item', 'ok');
+$t->write_file_expand('nginx.conf', $bad);
+
+my $out = `$Test::Nginx::NGINX -t -p $t->{_testdir}/ -c nginx.conf -e error.log 2>&1`;
+like($out, qr/invalid value "xml"/, 'invalid format');
+
+# no zone is in use
+
+$t->write_file_expand('nginx.conf', <<'EOC');
+
+%%TEST_GLOBALS%%
+
+daemon off;
+
+events {
+}
+
+http {
+    %%TEST_GLOBALS_HTTP%%
+
+    req_status_zone unused "$uri" 1M;
+
+    server {
+        listen 127.0.0.1:8080;
+
+        location /csv {
+            req_status_show;
+        }
+
+        location /json {
+            req_status_show;
+            req_status_show_format json;
+        }
+    }
+}
+
+EOC
+
 $t->run();
 
-my $r = http_get('/json');
-like($r, qr/^Content-Type: application\/json\r?$/mi, 'JSON content type');
-is_deeply(rows($r), [], 'empty zone');
+like(http_get('/csv'), qr/^HTTP\/1.1 204 /, 'no zones in csv');
 
-http("GET /item?value=7 HTTP/1.0\r\nX-Key: a,b\r\n\r\n");
-like(http_get('/csv'), qr/\r\n\r\na,b,1,7\n\z/, 'default stays CSV');
-is_deeply(rows(http_get('/json')), [['a,b', 1, 7]], 'selected and custom fields');
+my $r = http_get('/json');
+like($r, qr/^HTTP\/1.1 200 .*^Content-Type: application\/json\r?$/ms,
+	'no zones in json');
+is(http_content($r), "[]\n", 'no zones in json, content');
+
+$t->stop();
+
+###############################################################################
+
+$t->write_file_expand('nginx.conf', $good);
+$t->run();
+
+$r = http_get('/json');
+like($r, qr/^Content-Type: application\/json\r?$/mi, 'content type');
+is_deeply(json($r), [{ zone => 'requests', rows => [] }], 'empty zone');
+
+item('a,b', 'value=7&other=5');
+
+like(http_get('/csv'), qr/\r\n\r\na,b,1,7\n\z/, 'csv overrides inherited json');
+like(http_get('/', socket => IO::Socket::INET->new(Proto => 'tcp',
+	PeerAddr => '127.0.0.1:' . port(8081))), qr/\r\n\r\na,b,1\n\z/,
+	'csv in server');
+
+like(http_get('/json'), qr/"kv":"a,b","req_total":1,"\$arg_value":7\}/,
+	'selected fields once and in order');
+
+$r = http_get('/json');
+like($r, qr/^Content-Length: @{[ length(http_content($r)) ]}\r?$/m,
+	'content length');
+
+my $h = http_head('/json');
+like($h, qr/^Content-Length: [1-9]\d*\r?$/m, 'head length');
+like($h, qr/\r\n\r\n\z/, 'head has no body');
+
+my $row = json(http_get('/all'))->[0]{rows}[0];
+is(scalar keys %$row, 32, 'all fields');
+is($row->{kv}, 'a,b', 'all key');
+is($row->{conn_total}, 1, 'all conn_total');
+is($row->{req_total}, 1, 'all req_total');
+is($row->{http_2xx}, 1, 'all http_2xx');
+is($row->{http_200}, 1, 'all http_200');
+is($row->{http_404}, 0, 'all http_404');
+is($row->{ups_req}, 0, 'all ups_req');
+cmp_ok($row->{bytes_in}, '>', 0, 'all bytes_in');
+cmp_ok($row->{bytes_out}, '>', 0, 'all bytes_out');
+is($row->{'$arg_value'}, 7, 'all first indicator');
+is($row->{'$arg_other'}, 5, 'all second indicator');
 
 my $key = 'quote"\\' x 80;
-http("GET /item?value=3 HTTP/1.0\r\nX-Key: $key\r\n\r\n");
-my @rows = sort { $a->[0] cmp $b->[0] } @{rows(http_get('/json'))};
-is_deeply(\@rows, [['a,b', 1, 7], [$key, 1, 3]], 'escaped keys and multiple rows');
-is(scalar @{rows(http_get('/all'))->[0]}, 31, 'key, built-in and custom fields');
+item($key, 'value=3');
+is_deeply(rows('/json'), {
+	'a,b' => { req_total => 1, '$arg_value' => 7 },
+	$key => { req_total => 1, '$arg_value' => 3 }
+}, 'quotes and several rows');
+
+# the key of the second zone is $uri, cut at 32 bytes
+
+http_get('/uri/%01%08%09%0a%0c%0d%1f');
+http_get('/uri/' . '%01' x 40);
+http_get('/uri/%ff');
+http_get('/uri/' . 'x' x 26 . '%e4%b8%ad');
+http_get('/uri/%e4%b8%ad');
+
+$r = http_get('/uris');
+like($r, qr/\\u0001\\b\\t\\n\\f\\r\\u001F/, 'control bytes');
+
+is_deeply([ sort keys %{rows('/uris')} ], [ sort(
+	"/uri/\x01\x08\x09\x0a\x0c\x0d\x1f",
+	'/uri/' . "\x01" x 27,
+	"/uri/\x{fffd}",
+	'/uri/' . 'x' x 26 . "\x{fffd}",
+	"/uri/\x{4e2d}"
+) ], 'keys are valid utf-8');
+
+my $z = json(http_get('/zones'));
+is_deeply([ map { $_->{zone} } @$z ], [ 'uris', 'requests' ], 'zone names');
+ok(!grep({ exists $_->{'$arg_other'} } @{$z->[0]{rows}}),
+	'no field for a missing indicator');
+is(scalar grep({ exists $_->{'$arg_other'} } @{$z->[1]{rows}}), 2,
+	'field for an existing indicator');
+
+is(scalar @{json(http_get('/used'))}, 2, 'zones in use');
+
+# more rows than one buffer can hold, each with a worst-case key
+
+http_get('/uri/' . sprintf('%03d', $_) . '%01' x 24) for (1 .. 200);
+
+my $rows = rows('/uris');
+is(scalar keys %$rows, 205, 'several buffers');
+is(scalar grep({ $_->{req_total} != 1 } values %$rows), 0,
+	'several buffers, counters');
+
+$r = http(
+	'GET /gzip HTTP/1.1' . CRLF
+	. 'Host: localhost' . CRLF
+	. 'Connection: close' . CRLF
+	. 'Accept-Encoding: gzip' . CRLF . CRLF
+);
+like($r, qr/^Content-Encoding: gzip\r?$/m, 'gzip_types');
+like($r, qr/^Transfer-Encoding: chunked\r?$/m, 'chunked');
+
+my ($gz, $plain) = (http_content($r));
+IO::Uncompress::Gunzip::gunzip(\$gz => \$plain);
+is(scalar @{JSON::PP::decode_json($plain)->[0]{rows}}, 2, 'gzip content');
+
+$t->stop();
+
+###############################################################################
+
+sub item {
+	my ($key, $args) = @_;
+	http("GET /item?$args HTTP/1.0" . CRLF . "X-Key: $key" . CRLF . CRLF);
+}
+
+sub json {
+	my ($r) = @_;
+	return JSON::PP::decode_json(http_content($r));
+}
 
 sub rows {
-    my ($response) = @_;
-    $response =~ s/^.*?\r\n\r\n//s;
-    return decode_json($response);
+	my ($uri) = @_;
+	my %rows;
+
+	for my $row (@{json(http_get($uri))->[0]{rows}}) {
+		$rows{delete $row->{kv}} = $row;
+	}
+
+	return \%rows;
 }
+
+###############################################################################

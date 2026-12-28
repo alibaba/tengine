@@ -51,6 +51,7 @@ jobs:
             --add-module=./modules/mod_dubbo \
             --add-module=./modules/ngx_multi_upstream_module \
             --add-module=./modules/ngx_http_upstream_check_module \
+            --add-module=./modules/ngx_http_reqstat_module \
             --with-cc-opt="-fsanitize=address -fno-omit-frame-pointer -g -O1 -Wno-error" \
             --with-ld-opt="-fsanitize=address"
          make -j2
@@ -78,4 +79,5 @@ jobs:
            tengine-tests/upstream_resolve_empty.t \
            tengine-tests/upstream_resolve_shrink.t \
            tengine-tests/upstream_check_http_framing.t \
+           tengine-tests/reqstat_json.t \
            ../../modules/mod_dubbo/t

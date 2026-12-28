@@ -16,7 +16,7 @@
 
 * 回收过期的监控数据。
 
-* 设置输出格式
+* 设置输出格式，支持 CSV（默认）和 JSON
 
 * 跟踪请求，不受内部跳转的影响
 
@@ -144,19 +144,36 @@ req_status_show
 按格式返回统计结果。可指定返回部分目标的统计结果。
 
 
-req_status_show_json
+req_status_show_format
 -------------------------------
 
-**Syntax**: *req_status_show_json on|off*
+**Syntax**: *req_status_show_format csv | json*
 
-**Default**: *off*
+**Default**: *csv*
 
-**Context**: *loc*
+**Context**: *http、srv、loc*
 
-开启 `req_status_show_json on;` 后，`req_status_show` 以 `application/json` 格式返回二维数组。
-每行的第一个元素为字符串类型的键，其余元素为数值类型的计数器，顺序与 CSV 输出一致。
-例如，配置 `req_status_show_field req_total http_200;` 后，返回结果可以是
-`[["example.org",12,10]]`。共享内存区为空时返回 `[]`。
+设置 `req_status_show` 的输出格式。使用 `json` 时，响应类型为 `application/json`：
+
+    location /us {
+        req_status_show server;
+        req_status_show_field req_total http_200 $limit;
+        req_status_show_format json;
+    }
+
+    [{"zone":"server","rows":[{"kv":"www.example.com,127.0.0.1:80","req_total":12,"http_200":10,"$limit":1}]}]
+
+* 响应是一个数组，每个共享内存区对应一个对象，顺序与 `req_status_show` 中的顺序一致。
+  每行是一个对象：`kv` 为键，其余字段名与 `req_status_show_field` 中的名称相同。重复指定的字段只输出一次。
+
+* 自定义字段以 `$` 开头，以所在共享内存区定义的变量命名。如果某个共享内存区没有对应的自定义字段，则不输出该字段，
+  因此不同共享内存区的行可以包含不同的字段。
+
+* 没有数据的共享内存区输出 `"rows":[]`。如果 `req_status_show` 不带参数，并且没有使用任何 `req_status`，
+  则返回状态码 200 和 `[]`（CSV 格式返回 204）。
+
+* 键始终是合法的 UTF-8。不合法的字节（例如因键长度限制被截断的字符）会逐个替换为 U+FFFD，
+  因此不同的键在输出中可能相同。
 
 
 req_status_show_field

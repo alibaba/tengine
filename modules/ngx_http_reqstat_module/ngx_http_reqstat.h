@@ -9,6 +9,12 @@
 #define NGX_HTTP_REQSTAT_USER    NGX_HTTP_REQSTAT_MAX - NGX_HTTP_REQSTAT_RSRV
 
 
+#define NGX_HTTP_REQSTAT_FORMAT_CSV     0
+#define NGX_HTTP_REQSTAT_FORMAT_JSON    1
+
+#define NGX_HTTP_REQSTAT_JSON_CHUNK     16384
+
+
 #define variable_index(str, index)  { ngx_string(str), index }
 
 typedef struct ngx_http_reqstat_rbnode_s ngx_http_reqstat_rbnode_t;
@@ -69,7 +75,7 @@ struct ngx_http_reqstat_rbnode_s {
 
 typedef struct {
     ngx_flag_t                   lazy;
-    ngx_flag_t                   show_json;
+    ngx_uint_t                   show_format;
     ngx_array_t                 *monitor;
     ngx_array_t                 *display;
     ngx_array_t                 *bypass;

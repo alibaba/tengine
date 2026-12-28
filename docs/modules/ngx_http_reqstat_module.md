@@ -21,7 +21,7 @@ This module will help monitor running status of Tengine.
 
 * It recycles out-of-date running status information.
 
-* It supports for defining output format.
+* It supports for defining output format, as CSV (the default) or JSON.
 
 * It follows the request processing flow, so internal redirect will not affect monitoring.
 
@@ -156,20 +156,41 @@ req_status_show
 Display the status information. You can specify zones to display.
 
 
-req_status_show_json
+req_status_show_format
 -------------------------------
 
-**Syntax**: *req_status_show_json on|off*
+**Syntax**: *req_status_show_format csv | json*
 
-**Default**: *off*
+**Default**: *csv*
 
-**Context**: *loc*
+**Context**: *http, srv, loc*
 
-With `req_status_show_json on;`, `req_status_show` returns an array of rows
-as `application/json`. Each row starts with the key as a string, followed by
-the numeric counters in the same order as the CSV output. For example, with
-`req_status_show_field req_total http_200;` a response might be
-`[["example.org",12,10]]`. An empty zone returns `[]`.
+Set the output format of `req_status_show`. With `json` the response is
+`application/json`:
+
+    location /us {
+        req_status_show server;
+        req_status_show_field req_total http_200 $limit;
+        req_status_show_format json;
+    }
+
+    [{"zone":"server","rows":[{"kv":"www.example.com,127.0.0.1:80","req_total":12,"http_200":10,"$limit":1}]}]
+
+* The response is an array with one object per zone, in the order given in
+  `req_status_show`. Each row is an object: `kv` is the key, and the other names
+  are the same as in `req_status_show_field`. A field listed twice is shown once.
+
+* User-defined fields start with `$` and are named after the variables of their
+  own zone. A zone that has no such field leaves it out, so the rows of
+  different zones can have different fields.
+
+* A zone without data has `"rows":[]`. If `req_status_show` has no arguments and
+  no `req_status` is used, the response is `[]` with the code 200 (the CSV format
+  returns 204).
+
+* Keys are always valid UTF-8. Each byte that is not valid UTF-8, for example in
+  a character cut by the key length limit, is replaced with U+FFFD. Different
+  keys can therefore look the same in the output.
 
 
 req_status_show_field
