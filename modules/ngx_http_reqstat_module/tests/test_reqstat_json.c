@@ -18,7 +18,6 @@
 #include <string.h>
 #include <stdint.h>
 #include <stddef.h>
-#include <stdarg.h>
 #include <sys/types.h>
 
 /* --- minimal ngx compatibility layer --------------------------------- */
@@ -26,6 +25,7 @@
 typedef unsigned char       u_char;
 typedef intptr_t            ngx_int_t;
 typedef uintptr_t           ngx_uint_t;
+typedef uintptr_t           ngx_atomic_uint_t;
 typedef volatile uintptr_t  ngx_atomic_t;
 
 typedef struct {
@@ -36,7 +36,8 @@ typedef struct {
 #define NGX_OK       0
 #define NGX_ERROR   -1
 
-#define NGX_MAX_SIZE_T_VALUE  SIZE_MAX
+/* half of SIZE_MAX, as in auto/types/sizeof */
+#define NGX_MAX_SIZE_T_VALUE  (SIZE_MAX >> 1)
 
 #if (UINTPTR_MAX > 0xffffffff)
 #define NGX_ATOMIC_T_LEN  (sizeof("-9223372036854775808") - 1)
@@ -45,26 +46,6 @@ typedef struct {
 #endif
 
 #define ngx_cpymem(dst, src, n)  (((u_char *) memcpy(dst, src, n)) + (n))
-
-/* only the "%uA" format is used */
-
-static u_char *
-ngx_sprintf(u_char *buf, const char *fmt, ...)
-{
-    char     tmp[32];
-    int      n;
-    va_list  args;
-
-    if (strcmp(fmt, "%uA") != 0) {
-        abort();
-    }
-
-    va_start(args, fmt);
-    n = snprintf(tmp, sizeof(tmp), "%ju", (uintmax_t) va_arg(args, uintptr_t));
-    va_end(args);
-
-    return ngx_cpymem(buf, tmp, (size_t) n);
-}
 
 /* a copy of ngx_escape_json() from src/core/ngx_string.c */
 
@@ -227,7 +208,7 @@ test_control_bytes(void)
         case '\t': strcpy(want, "\\t"); break;
         case '\b': strcpy(want, "\\b"); break;
         case '\f': strcpy(want, "\\f"); break;
-        default:   sprintf(want, "\\u%04X", c);
+        default:   snprintf(want, sizeof(want), "\\u%04X", c);
         }
 
         CHECK(escapes_to(src, 1, want), want);
@@ -293,29 +274,76 @@ test_size(void)
           == NGX_ERROR, "overflow");
     CHECK(ngx_http_reqstat_json_size(1, NGX_MAX_SIZE_T_VALUE, &size)
           == NGX_ERROR, "overflow of the fixed part");
+    CHECK(ngx_http_reqstat_json_size(0, NGX_MAX_SIZE_T_VALUE, &size)
+          == NGX_OK && size == NGX_MAX_SIZE_T_VALUE, "largest fixed part");
+    CHECK(ngx_http_reqstat_json_size(1, (size_t) NGX_MAX_SIZE_T_VALUE + 1,
+                                     &size)
+          == NGX_ERROR, "fixed part above the maximum by one");
+    CHECK(ngx_http_reqstat_json_size(1, SIZE_MAX, &size) == NGX_ERROR,
+          "fixed part far above the maximum");
 }
 
-typedef struct {
-    ngx_atomic_t  a;
-    ngx_atomic_t  b;
-} node_t;
+static void
+test_row_fixed(void)
+{
+    size_t                         base, size, max;
+    ngx_http_reqstat_json_field_t  field[2];
+
+    memset(field, 0, sizeof(field));
+
+    CHECK(ngx_http_reqstat_json_row_fixed(field, 0, &base) == NGX_OK
+          && base == sizeof(",{\"kv\":\"\"}") - 1, "no fields");
+
+    max = NGX_MAX_SIZE_T_VALUE - NGX_ATOMIC_T_LEN - base;
+
+    field[0].label.len = max;
+    CHECK(ngx_http_reqstat_json_row_fixed(field, 1, &size) == NGX_OK
+          && size == NGX_MAX_SIZE_T_VALUE, "largest label");
+    CHECK(ngx_http_reqstat_json_row_fixed(field, 2, &size) == NGX_ERROR,
+          "no room for one more counter");
+
+    field[0].label.len = max + 1;
+    CHECK(ngx_http_reqstat_json_row_fixed(field, 1, &size) == NGX_ERROR,
+          "label overflow by one");
+
+    field[0].label.len = SIZE_MAX;
+    CHECK(ngx_http_reqstat_json_row_fixed(field, 1, &size) == NGX_ERROR,
+          "label overflow");
+}
+
+static void
+test_number(void)
+{
+    size_t             i;
+    char               want[32];
+    u_char             out[NGX_ATOMIC_T_LEN], *last;
+    ngx_atomic_uint_t  n[] = { 0, 9, 10, 4294967295u, UINTPTR_MAX };
+
+    for (i = 0; i < sizeof(n) / sizeof(n[0]); i++) {
+        snprintf(want, sizeof(want), "%ju", (uintmax_t) n[i]);
+        last = ngx_http_reqstat_json_number(out, n[i]);
+
+        CHECK((size_t) (last - out) == strlen(want)
+              && memcmp(out, want, last - out) == 0, want);
+    }
+}
 
 #define LABEL(s)  { sizeof(s) - 1, (u_char *) s }
 
 static ngx_http_reqstat_json_field_t  fields[] = {
-    { LABEL(",\"a\":"), offsetof(node_t, a) },
-    { LABEL(",\"$b\":"), offsetof(node_t, b) }
+    { LABEL(",\"a\":"), 0 },
+    { LABEL(",\"$b\":"), 0 }
 };
 
 static void
-check_row(node_t *node, ngx_uint_t first, const char *key, size_t len,
+check_row(ngx_atomic_uint_t *value, ngx_uint_t first, const char *key, size_t len,
     ngx_uint_t nfields, const char *want, int exact)
 {
-    size_t   n, size;
+    size_t   n, size, fixed;
     u_char  *out, *last;
 
-    if (ngx_http_reqstat_json_size(len,
-            ngx_http_reqstat_json_row_fixed(fields, nfields), &size) != NGX_OK)
+    if (ngx_http_reqstat_json_row_fixed(fields, nfields, &fixed) != NGX_OK
+        || ngx_http_reqstat_json_size(len, fixed, &size) != NGX_OK)
     {
         CHECK(0, "row size");
         return;
@@ -326,7 +354,7 @@ check_row(node_t *node, ngx_uint_t first, const char *key, size_t len,
         abort();
     }
 
-    last = ngx_http_reqstat_json_row(out, first, (u_char *) key, len, node,
+    last = ngx_http_reqstat_json_row(out, first, (u_char *) key, len, value,
                                      fields, nfields);
     n = last - out;
 
@@ -344,37 +372,36 @@ static void
 test_row(void)
 {
     int      i;
-    char     key[640], want[8192], *p;
-    node_t   node;
+    char     key[640], want[8192], *p, *end;
 
-    node.a = 0;
-    node.b = 7;
+    ngx_atomic_uint_t  value[2] = { 0, 7 };
 
-    check_row(&node, 1, "", 0, 2, "{\"kv\":\"\",\"a\":0,\"$b\":7}", 0);
-    check_row(&node, 0, "k", 1, 1, ",{\"kv\":\"k\",\"a\":0}", 0);
-    check_row(&node, 0, "", 0, 0, ",{\"kv\":\"\"}", 1);
+    check_row(value, 1, "", 0, 2, "{\"kv\":\"\",\"a\":0,\"$b\":7}", 0);
+    check_row(value, 0, "k", 1, 1, ",{\"kv\":\"k\",\"a\":0}", 0);
+    check_row(value, 0, "", 0, 0, ",{\"kv\":\"\"}", 1);
 
     /* the worst case: control bytes only and the largest counters */
 
-    node.a = UINTPTR_MAX;
-    node.b = UINTPTR_MAX;
+    value[0] = UINTPTR_MAX;
+    value[1] = UINTPTR_MAX;
 
     memset(key, 0x01, sizeof(key));
 
-    p = want + sprintf(want, ",{\"kv\":\"");
+    end = want + sizeof(want);
+    p = want + snprintf(want, sizeof(want), ",{\"kv\":\"");
     for (i = 0; i < (int) sizeof(key); i++) {
-        p += sprintf(p, "\\u0001");
+        p += snprintf(p, end - p, "\\u0001");
     }
-    sprintf(p, "\",\"a\":%ju,\"$b\":%ju}", (uintmax_t) UINTPTR_MAX,
+    snprintf(p, end - p, "\",\"a\":%ju,\"$b\":%ju}", (uintmax_t) UINTPTR_MAX,
             (uintmax_t) UINTPTR_MAX);
 
-    check_row(&node, 0, key, sizeof(key), 2, want,
+    check_row(value, 0, key, sizeof(key), 2, want,
               NGX_ATOMIC_T_LEN == 20);
 
-    node.a = UINT32_MAX;
-    node.b = 1;
+    value[0] = UINT32_MAX;
+    value[1] = 1;
 
-    check_row(&node, 1, "k", 1, 2,
+    check_row(value, 1, "k", 1, 2,
               "{\"kv\":\"k\",\"a\":4294967295,\"$b\":1}", 0);
 }
 
@@ -384,6 +411,8 @@ main(void)
     test_control_bytes();
     test_utf8();
     test_size();
+    test_row_fixed();
+    test_number();
     test_row();
 
     printf("%d checks, %d failed\n", tests_run, tests_failed);

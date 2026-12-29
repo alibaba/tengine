@@ -81,6 +81,7 @@ typedef struct {
     ngx_array_t                 *bypass;
     ngx_int_t                    index;
     ngx_array_t                 *user_select;
+    ngx_array_t                 *user_variable;
     ngx_array_t                 *user_defined_str;
 } ngx_http_reqstat_conf_t;
 

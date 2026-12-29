@@ -1,0 +1,4 @@
+# build artifacts of the stand-alone JSON serialization unit tests
+test_reqstat_json
+*.dSYM/
+*.o

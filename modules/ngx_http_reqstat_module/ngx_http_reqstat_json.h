@@ -91,12 +91,21 @@ ngx_http_reqstat_json_utf8(u_char *p, u_char *last)
 static u_char *
 ngx_http_reqstat_json_escape(u_char *dst, u_char *src, size_t len)
 {
+    u_char   ch;
     size_t   n;
     u_char  *last;
 
     last = src + len;
 
     while (src < last) {
+        ch = *src;
+
+        if (ch > 0x1f && ch < 0x80 && ch != '"' && ch != '\\') {
+            *dst++ = ch;
+            src++;
+            continue;
+        }
+
         n = ngx_http_reqstat_json_utf8(src, last);
 
         if (n == 0) {
@@ -124,7 +133,9 @@ ngx_http_reqstat_json_escape(u_char *dst, u_char *src, size_t len)
 static ngx_int_t
 ngx_http_reqstat_json_size(size_t len, size_t fixed, size_t *size)
 {
-    if (len > (NGX_MAX_SIZE_T_VALUE - fixed) / NGX_HTTP_REQSTAT_JSON_ESCAPE) {
+    if (fixed > NGX_MAX_SIZE_T_VALUE
+        || len > (NGX_MAX_SIZE_T_VALUE - fixed) / NGX_HTTP_REQSTAT_JSON_ESCAPE)
+    {
         return NGX_ERROR;
     }
 
@@ -136,26 +147,55 @@ ngx_http_reqstat_json_size(size_t len, size_t fixed, size_t *size)
 
 /* the fixed part of a row, the leading comma included */
 
-static size_t
+static ngx_int_t
 ngx_http_reqstat_json_row_fixed(ngx_http_reqstat_json_field_t *field,
-    ngx_uint_t nfields)
+    ngx_uint_t nfields, size_t *fixed)
 {
-    size_t      size;
+    size_t      size, max;
     ngx_uint_t  i;
 
     size = sizeof(",{\"kv\":\"\"}") - 1;
 
     for (i = 0; i < nfields; i++) {
+        if (size > NGX_MAX_SIZE_T_VALUE - NGX_ATOMIC_T_LEN) {
+            return NGX_ERROR;
+        }
+
+        max = NGX_MAX_SIZE_T_VALUE - NGX_ATOMIC_T_LEN - size;
+
+        if (field[i].label.len > max) {
+            return NGX_ERROR;
+        }
+
         size += field[i].label.len + NGX_ATOMIC_T_LEN;
     }
 
-    return size;
+    *fixed = size;
+
+    return NGX_OK;
+}
+
+
+static u_char *
+ngx_http_reqstat_json_number(u_char *p, ngx_atomic_uint_t n)
+{
+    u_char  *d, digits[NGX_ATOMIC_T_LEN];
+
+    d = digits + NGX_ATOMIC_T_LEN;
+
+    do {
+        *--d = (u_char) (n % 10 + '0');
+        n /= 10;
+    } while (n);
+
+    return ngx_cpymem(p, d, (size_t) (digits + NGX_ATOMIC_T_LEN - d));
 }
 
 
 static u_char *
 ngx_http_reqstat_json_row(u_char *p, ngx_uint_t first, u_char *key, size_t len,
-    void *node, ngx_http_reqstat_json_field_t *field, ngx_uint_t nfields)
+    ngx_atomic_uint_t *value, ngx_http_reqstat_json_field_t *field,
+    ngx_uint_t nfields)
 {
     ngx_uint_t  i;
 
@@ -169,8 +209,7 @@ ngx_http_reqstat_json_row(u_char *p, ngx_uint_t first, u_char *key, size_t len,
 
     for (i = 0; i < nfields; i++) {
         p = ngx_cpymem(p, field[i].label.data, field[i].label.len);
-        p = ngx_sprintf(p, "%uA",
-                        *(ngx_atomic_t *) ((char *) node + field[i].offset));
+        p = ngx_http_reqstat_json_number(p, value[i]);
     }
 
     *p++ = '}';

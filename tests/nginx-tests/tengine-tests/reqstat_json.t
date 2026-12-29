@@ -24,10 +24,10 @@ select STDOUT; $| = 1;
 eval { require JSON::PP; };
 plan(skip_all => "JSON::PP not installed") if $@;
 
-eval { require IO::Uncompress::Gunzip; };
-plan(skip_all => "IO::Uncompress::Gunzip not installed") if $@;
+my $t = Test::Nginx->new()->has(qw/http reqstat/)->plan(47);
 
-my $t = Test::Nginx->new()->has(qw/http reqstat gzip/)->plan(36);
+my $gzip = $t->has_module('gzip') && eval { require IO::Uncompress::Gunzip; };
+my $charset = $t->has_module('charset');
 
 my $conf = <<'EOC';
 
@@ -41,6 +41,11 @@ events {
 http {
     %%TEST_GLOBALS_HTTP%%
 
+    req_status_zone others "$http_x_key" 1M;
+    req_status_zone_add_indicator others $arg_other;
+
+    # req_status_show_field takes the names of the last zone with indicators
+
     req_status_zone requests "$http_x_key" 1M;
     req_status_zone_key_length requests 640;
     req_status_zone_add_indicator requests $arg_value $arg_other;
@@ -48,21 +53,43 @@ http {
     req_status_zone uris "$uri" 1M;
     req_status_zone_key_length uris 32;
 
+    req_status_zone big "$uri" 1M;
+    req_status_zone_key_length big 3000;
+
     req_status_show_format %%FORMAT%%;
 
-    gzip_types application/json;
-    gzip_min_length 0;
+    large_client_header_buffers 4 32k;
 
     server {
         listen 127.0.0.1:8080;
 
         location /item {
-            req_status requests;
+            req_status requests others;
         }
 
         location /uri/ {
             req_status uris;
             alias %%TESTDIR%%/;
+        }
+
+        location /big/ {
+            req_status big;
+            return 204;
+        }
+
+        location /show_big {
+            req_status_show big uris;
+            req_status_show_field req_total;
+        }
+
+        location /others {
+            req_status_show others requests;
+            req_status_show_field $arg_other;
+        }
+
+        location /values {
+            req_status_show others requests;
+            req_status_show_field $arg_value;
         }
 
         location /csv {
@@ -94,10 +121,7 @@ http {
             req_status_show;
         }
 
-        location /gzip {
-            gzip on;
-            req_status_show requests;
-        }
+%%FILTERS%%
     }
 
     server {
@@ -112,6 +136,27 @@ http {
 }
 
 EOC
+
+my $filters = '';
+
+$filters .= <<'EOC' if $gzip;
+        location /gzip {
+            gzip on;
+            gzip_types application/json;
+            gzip_min_length 0;
+            req_status_show requests;
+        }
+EOC
+
+$filters .= <<'EOC' if $charset;
+        location /charset {
+            charset utf-8;
+            charset_types application/json;
+            req_status_show requests;
+        }
+EOC
+
+$conf =~ s/%%FILTERS%%/$filters/;
 
 (my $good = $conf) =~ s/%%FORMAT%%/json/;
 (my $bad = $conf) =~ s/%%FORMAT%%/xml/;
@@ -192,6 +237,10 @@ my $h = http_head('/json');
 like($h, qr/^Content-Length: [1-9]\d*\r?$/m, 'head length');
 like($h, qr/\r\n\r\n\z/, 'head has no body');
 
+$h = http_head('/csv');
+like($h, qr/^HTTP\/1.1 200 (?!.*Content-Length)/s, 'csv head');
+like($h, qr/\r\n\r\n\z/, 'csv head has no body');
+
 my $row = json(http_get('/all'))->[0]{rows}[0];
 is(scalar keys %$row, 32, 'all fields');
 is($row->{kv}, 'a,b', 'all key');
@@ -239,7 +288,20 @@ ok(!grep({ exists $_->{'$arg_other'} } @{$z->[0]{rows}}),
 is(scalar grep({ exists $_->{'$arg_other'} } @{$z->[1]{rows}}), 2,
 	'field for an existing indicator');
 
-is(scalar @{json(http_get('/used'))}, 2, 'zones in use');
+# both zones have indicators, "others" has the second one in the first place
+
+$z = json(http_get('/others'));
+is_deeply($z->[0]{rows}[-1], { kv => 'a,b', '$arg_other' => 5 },
+	'indicator found by name');
+is_deeply($z->[1]{rows}[-1], { kv => 'a,b', '$arg_other' => 5 },
+	'indicator found by name, second place');
+
+$z = json(http_get('/values'));
+is_deeply($z->[0]{rows}[-1], { kv => 'a,b' }, 'no other indicator instead');
+is_deeply($z->[1]{rows}[-1], { kv => 'a,b', '$arg_value' => 7 },
+	'indicator of one zone');
+
+is(scalar @{json(http_get('/used'))}, 4, 'zones in use');
 
 # more rows than one buffer can hold, each with a worst-case key
 
@@ -249,6 +311,34 @@ my $rows = rows('/uris');
 is(scalar keys %$rows, 205, 'several buffers');
 is(scalar grep({ $_->{req_total} != 1 } values %$rows), 0,
 	'several buffers, counters');
+
+# a row that is larger than one buffer, first and then after other rows
+
+http_get('/big/' . '%01' x 2995);
+
+$z = json(http_get('/show_big'));
+is(length $z->[0]{rows}[0]{kv}, 3000, 'row larger than a buffer');
+is(scalar @{$z->[1]{rows}}, 205, 'rows after a large row');
+
+http_get('/big/' . $_ . '%01' x 2994) for (1 .. 3);
+http_get('/big/small');
+
+$z = json(http_get('/show_big'));
+is_deeply([ map { length $_->{kv} } @{$z->[0]{rows}} ],
+	[ 10, 3000, 3000, 3000, 3000 ], 'several large rows');
+unlike($t->read_file('error.log'), qr/zero size buf/, 'no empty buffers');
+
+SKIP: {
+skip 'no charset', 1 unless $charset;
+
+like(http_get('/charset'),
+	qr/^Content-Type: application\/json; charset=utf-8\r?$/m,
+	'charset_types');
+
+}
+
+SKIP: {
+skip 'no gzip or IO::Uncompress::Gunzip', 3 unless $gzip;
 
 $r = http(
 	'GET /gzip HTTP/1.1' . CRLF
@@ -262,6 +352,8 @@ like($r, qr/^Transfer-Encoding: chunked\r?$/m, 'chunked');
 my ($gz, $plain) = (http_content($r));
 IO::Uncompress::Gunzip::gunzip(\$gz => \$plain);
 is(scalar @{JSON::PP::decode_json($plain)->[0]{rows}}, 2, 'gzip content');
+
+}
 
 $t->stop();
 
