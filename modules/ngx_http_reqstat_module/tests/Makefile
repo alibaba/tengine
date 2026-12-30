@@ -35,4 +35,4 @@ check: $(BINS)
 	exit $$rc
 
 clean:
-	rm -f $(BINS)
+	rm -rf $(BINS) *.dSYM *.o

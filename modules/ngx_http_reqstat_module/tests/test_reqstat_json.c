@@ -215,6 +215,7 @@ test_control_bytes(void)
     }
 
     ESCAPES("", "");
+    CHECK(ngx_http_reqstat_json_escape(NULL, NULL, 0) == NULL, "no key");
     ESCAPES("a,b/c", "a,b/c");
     ESCAPES("\"\\", "\\\"\\\\");
     ESCAPES("\x7f", "\x7f");

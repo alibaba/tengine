@@ -183,7 +183,8 @@ Set the output format of `req_status_show`. With `json` the response is
 * User-defined fields start with `$` and are named after the variables of their
   own zone. A zone that has no field with a selected name leaves it out, so the
   rows of different zones can have different fields. (The CSV format has no
-  names: it shows the field in the same position of each zone.)
+  names: it takes the position from the last zone that defines the field, and
+  shows the field in that position of each zone.)
 
 * A zone without data has `"rows":[]`. If `req_status_show` has no arguments and
   no `req_status` is used, the response is `[]` with the code 200 (the CSV format

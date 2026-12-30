@@ -24,7 +24,7 @@ select STDOUT; $| = 1;
 eval { require JSON::PP; };
 plan(skip_all => "JSON::PP not installed") if $@;
 
-my $t = Test::Nginx->new()->has(qw/http reqstat/)->plan(47);
+my $t = Test::Nginx->new()->has(qw/http reqstat/)->plan(55);
 
 my $gzip = $t->has_module('gzip') && eval { require IO::Uncompress::Gunzip; };
 my $charset = $t->has_module('charset');
@@ -41,14 +41,20 @@ events {
 http {
     %%TEST_GLOBALS_HTTP%%
 
-    req_status_zone others "$http_x_key" 1M;
-    req_status_zone_add_indicator others $arg_other;
-
-    # req_status_show_field takes the names of the last zone with indicators
-
     req_status_zone requests "$http_x_key" 1M;
     req_status_zone_key_length requests 640;
     req_status_zone_add_indicator requests $arg_value $arg_other;
+
+    req_status_zone others "$http_x_key" 1M;
+    req_status_zone_add_indicator others $arg_other;
+
+    req_status_zone zone_a "$http_x_key" 1M;
+    req_status_zone_key_length zone_a %%KEY_LENGTH%%;
+    req_status_zone_add_indicator zone_a $arg_a;
+
+    req_status_zone zone_b "$http_x_key" 1M;
+    req_status_zone_key_length zone_b 0;
+    req_status_zone_add_indicator zone_b $arg_b;
 
     req_status_zone uris "$uri" 1M;
     req_status_zone_key_length uris 32;
@@ -65,6 +71,22 @@ http {
 
         location /item {
             req_status requests others;
+        }
+
+        location /disjoint {
+            req_status zone_a zone_b;
+            return 204;
+        }
+
+        location /show_disjoint {
+            req_status_show zone_a zone_b;
+            req_status_show_field req_total $arg_a $ARG_B;
+        }
+
+        location /csv_disjoint {
+            req_status_show zone_b;
+            req_status_show_field req_total $arg_b;
+            req_status_show_format csv;
         }
 
         location /uri/ {
@@ -157,6 +179,8 @@ $filters .= <<'EOC' if $charset;
 EOC
 
 $conf =~ s/%%FILTERS%%/$filters/;
+
+$conf =~ s/%%KEY_LENGTH%%/300/;
 
 (my $good = $conf) =~ s/%%FORMAT%%/json/;
 (my $bad = $conf) =~ s/%%FORMAT%%/xml/;
@@ -301,7 +325,24 @@ is_deeply($z->[0]{rows}[-1], { kv => 'a,b' }, 'no other indicator instead');
 is_deeply($z->[1]{rows}[-1], { kv => 'a,b', '$arg_value' => 7 },
 	'indicator of one zone');
 
-is(scalar @{json(http_get('/used'))}, 4, 'zones in use');
+is(scalar @{json(http_get('/used'))}, 6, 'zones in use');
+
+# zones with different indicators
+
+is_deeply(json(http_get('/show_disjoint')), [
+	{ zone => 'zone_a', rows => [] },
+	{ zone => 'zone_b', rows => [] }
+], 'different indicators, empty zones');
+
+my $long = 'k' x 300;
+http("GET /disjoint?a=3&b=4 HTTP/1.0" . CRLF . "X-Key: $long" . CRLF . CRLF);
+
+$z = json(http_get('/show_disjoint'));
+is_deeply($z->[0]{rows}, [ { kv => $long, req_total => 1, '$arg_a' => 3 } ],
+	'different indicators, first zone');
+is_deeply($z->[1]{rows}, [ { kv => '', req_total => 1, '$arg_b' => 4 } ],
+	'different indicators, second zone and empty key');
+like(http_get('/csv_disjoint'), qr/\r\n\r\n,1,4\n\z/, 'csv indicator');
 
 # more rows than one buffer can hold, each with a worst-case key
 
@@ -355,9 +396,45 @@ is(scalar @{JSON::PP::decode_json($plain)->[0]{rows}}, 2, 'gzip content');
 
 }
 
+# keys that were added with a larger key length
+
+(my $short = $good) =~ s/(key_length zone_a) 300/$1 8/;
+$t->write_file_expand('nginx.conf', $short);
+
+my $exits = exits($t);
+$t->reload();
+
+for (1 .. 50) {
+	last if exits($t) > $exits;
+	select undef, undef, undef, 0.1;
+}
+
+http("GET /disjoint?a=5 HTTP/1.0" . CRLF . "X-Key: " . 'n' x 20
+	. CRLF . CRLF);
+
+$z = json(http_get('/show_disjoint'));
+is(scalar @{$z->[0]{rows}}, 2, 'rows after reload');
+is_deeply($z->[0]{rows}[0], { kv => 'n' x 8, req_total => 1, '$arg_a' => 5 },
+	'new key after reload');
+is_deeply($z->[0]{rows}[1], { kv => $long, req_total => 1, '$arg_a' => 3 },
+	'longer key after reload');
+
 $t->stop();
 
+# an unknown indicator is still an error
+
+(my $unknown = $good) =~ s/\$ARG_B/\$arg_c/;
+$t->write_file_expand('nginx.conf', $unknown);
+
+$out = `$Test::Nginx::NGINX -t -p $t->{_testdir}/ -c nginx.conf -e error.log 2>&1`;
+like($out, qr/field "arg_c" does not exist/, 'unknown indicator');
+
 ###############################################################################
+
+sub exits {
+	my ($t) = @_;
+	return scalar(() = $t->read_file('error.log') =~ /exited with code/g);
+}
 
 sub item {
 	my ($key, $args) = @_;

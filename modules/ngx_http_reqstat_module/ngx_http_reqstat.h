@@ -74,6 +74,13 @@ struct ngx_http_reqstat_rbnode_s {
 
 
 typedef struct {
+    ngx_str_t                    name;
+    ngx_int_t                    index;     /* of the variable */
+    ngx_uint_t                   slot;      /* in the counters of the zone */
+} ngx_http_reqstat_indicator_t;
+
+
+typedef struct {
     ngx_flag_t                   lazy;
     ngx_uint_t                   show_format;
     ngx_array_t                 *monitor;
@@ -82,7 +89,7 @@ typedef struct {
     ngx_int_t                    index;
     ngx_array_t                 *user_select;
     ngx_array_t                 *user_variable;
-    ngx_array_t                 *user_defined_str;
+    ngx_array_t                 *indicators;   /* of all zones */
 } ngx_http_reqstat_conf_t;
 
 

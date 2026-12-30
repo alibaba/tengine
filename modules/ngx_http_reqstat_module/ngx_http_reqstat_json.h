@@ -95,6 +95,10 @@ ngx_http_reqstat_json_escape(u_char *dst, u_char *src, size_t len)
     size_t   n;
     u_char  *last;
 
+    if (len == 0) {
+        return dst;
+    }
+
     last = src + len;
 
     while (src < last) {
