@@ -1,6 +1,6 @@
 ngx_addon_name=ngx_http_reqstat_module
 HTTP_REQSTAT_SRCS="$ngx_addon_dir/ngx_http_reqstat_module.c"
-HTTP_REQSTAT_DEPS="$ngx_addon_dir/ngx_http_reqstat.h"
+HTTP_REQSTAT_DEPS="$ngx_addon_dir/ngx_http_reqstat.h $ngx_addon_dir/ngx_http_reqstat_json.h"
 
 if test -n "$ngx_module_link"; then
     ngx_module_type=HTTP

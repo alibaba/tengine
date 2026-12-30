@@ -4,6 +4,7 @@
 
 
 #include "ngx_http_reqstat.h"
+#include "ngx_http_reqstat_json.h"
 
 
 static ngx_http_input_body_filter_pt  ngx_http_next_input_body_filter;
@@ -108,6 +109,17 @@ static ngx_int_t ngx_http_reqstat_init_zone(ngx_shm_zone_t *shm_zone,
 static ngx_int_t ngx_http_reqstat_log_handler(ngx_http_request_t *r);
 static ngx_int_t ngx_http_reqstat_init_handler(ngx_http_request_t *r);
 static ngx_int_t ngx_http_reqstat_show_handler(ngx_http_request_t *r);
+static ngx_int_t ngx_http_reqstat_show_csv(ngx_http_request_t *r,
+    ngx_array_t *display, ngx_chain_t **out);
+static ngx_int_t ngx_http_reqstat_show_json(ngx_http_request_t *r,
+    ngx_array_t *display, ngx_chain_t **out);
+static ngx_int_t ngx_http_reqstat_show_json_zone(ngx_http_request_t *r,
+    ngx_shm_zone_t *shm_zone, ngx_uint_t first, ngx_chain_t **last);
+static ngx_int_t ngx_http_reqstat_json_fields(ngx_http_request_t *r,
+    ngx_http_reqstat_ctx_t *ctx, ngx_http_reqstat_json_field_t *field,
+    ngx_uint_t *nfields);
+static ngx_buf_t *ngx_http_reqstat_json_reserve(ngx_http_request_t *r,
+    ngx_chain_t **last, size_t size);
 
 static void ngx_http_reqstat_rbtree_insert_value(ngx_rbtree_node_t *temp,
     ngx_rbtree_node_t *node, ngx_rbtree_node_t *sentinel);
@@ -121,6 +133,13 @@ static ngx_int_t ngx_http_reqstat_input_body_filter(ngx_http_request_t *r,
     ngx_buf_t *buf);
 
 ngx_int_t ngx_http_reqstat_log_flow(ngx_http_request_t *r);
+
+
+static ngx_conf_enum_t   ngx_http_reqstat_show_formats[] = {
+    { ngx_string("csv"), NGX_HTTP_REQSTAT_FORMAT_CSV },
+    { ngx_string("json"), NGX_HTTP_REQSTAT_FORMAT_JSON },
+    { ngx_null_string, 0 }
+};
 
 
 static ngx_command_t   ngx_http_reqstat_commands[] = {
@@ -159,6 +178,13 @@ static ngx_command_t   ngx_http_reqstat_commands[] = {
       NGX_HTTP_LOC_CONF_OFFSET,
       0,
       NULL },
+
+    { ngx_string("req_status_show_format"),
+      NGX_HTTP_MAIN_CONF|NGX_HTTP_SRV_CONF|NGX_HTTP_LOC_CONF|NGX_CONF_TAKE1,
+      ngx_conf_set_enum_slot,
+      NGX_HTTP_LOC_CONF_OFFSET,
+      offsetof(ngx_http_reqstat_conf_t, show_format),
+      &ngx_http_reqstat_show_formats },
 
     { ngx_string("req_status_show_field"),
       NGX_HTTP_LOC_CONF|NGX_CONF_1MORE,
@@ -241,11 +267,12 @@ ngx_http_reqstat_create_loc_conf(ngx_conf_t *cf)
     }
 
     conf->lazy = NGX_CONF_UNSET;
+    conf->show_format = NGX_CONF_UNSET_UINT;
     conf->bypass = NGX_CONF_UNSET_PTR;
     conf->monitor = NGX_CONF_UNSET_PTR;
     conf->display = NGX_CONF_UNSET_PTR;
     conf->user_select = NGX_CONF_UNSET_PTR;
-    conf->user_defined_str = NGX_CONF_UNSET_PTR;
+    conf->user_variable = NGX_CONF_UNSET_PTR;
 
     return conf;
 }
@@ -259,11 +286,13 @@ ngx_http_reqstat_merge_loc_conf(ngx_conf_t *cf, void *parent,
     ngx_http_reqstat_conf_t      *prev = parent;
 
     ngx_conf_merge_value(conf->lazy, prev->lazy, 0);
+    ngx_conf_merge_uint_value(conf->show_format, prev->show_format,
+                              NGX_HTTP_REQSTAT_FORMAT_CSV);
     ngx_conf_merge_ptr_value(conf->bypass, prev->bypass, NULL);
     ngx_conf_merge_ptr_value(conf->monitor, prev->monitor, NULL);
     ngx_conf_merge_ptr_value(conf->display, prev->display, NULL);
     ngx_conf_merge_ptr_value(conf->user_select, prev->user_select, NULL);
-    ngx_conf_merge_ptr_value(conf->user_defined_str, prev->user_defined_str, NULL);
+    ngx_conf_merge_ptr_value(conf->user_variable, prev->user_variable, NULL);
 
     return NGX_CONF_OK;
 }
@@ -330,10 +359,11 @@ ngx_http_reqstat_init(ngx_conf_t *cf)
 static char *
 ngx_http_reqstat_show_field(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
 {
-    ngx_int_t                  valid, *index;
-    ngx_str_t                 *value, *user;
-    ngx_uint_t                 i, j;
-    ngx_http_reqstat_conf_t   *rmcf, *rlcf;
+    ngx_int_t                      valid, *index, *variable;
+    ngx_str_t                     *value;
+    ngx_uint_t                     i, j;
+    ngx_http_reqstat_conf_t       *rmcf, *rlcf;
+    ngx_http_reqstat_indicator_t  *indicator;
 
     rlcf = conf;
     rmcf = ngx_http_conf_get_module_main_conf(cf, ngx_http_reqstat_module);
@@ -349,27 +379,46 @@ ngx_http_reqstat_show_field(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         return NGX_CONF_ERROR;
     }
 
+    /* zones can have different indicators, so these are also kept by variable */
+
+    rlcf->user_variable = ngx_array_create(cf->pool, cf->args->nelts - 1,
+                                           sizeof(ngx_int_t));
+    if (rlcf->user_variable == NULL) {
+        return NGX_CONF_ERROR;
+    }
+
+    variable = ngx_array_push_n(rlcf->user_variable, cf->args->nelts - 1);
+    if (variable == NULL) {
+        return NGX_CONF_ERROR;
+    }
+
     value = cf->args->elts;
     for (i = 1; i < cf->args->nelts; i++) {
         valid = 0;
+        variable[i - 1] = NGX_ERROR;
 
         if (value[i].data[0] == '$') {
             value[i].data++;
             value[i].len--;
 
-            if (rmcf->user_defined_str) {
+            if (rmcf->indicators) {
 
-                user = rmcf->user_defined_str->elts;
+                indicator = rmcf->indicators->elts;
 
-                for (j = 0; j < rmcf->user_defined_str->nelts; j++) {
-                    if (value[i].len != user[j].len
-                            || ngx_strncmp(value[i].data, user[j].data, value[i].len)
-                            != 0)
+                /* CSV uses the position in the last zone that has the name */
+
+                for (j = rmcf->indicators->nelts; j-- > 0; /* void */) {
+                    if (value[i].len != indicator[j].name.len
+                        || ngx_strncasecmp(value[i].data,
+                                           indicator[j].name.data,
+                                           value[i].len)
+                           != 0)
                     {
                         continue;
                     }
 
-                    *index++ = NGX_HTTP_REQSTAT_RSRV + j;
+                    variable[i - 1] = indicator[j].index;
+                    *index++ = NGX_HTTP_REQSTAT_RSRV + indicator[j].slot;
                     valid = 1;
                     break;
                 }
@@ -455,13 +504,14 @@ ngx_http_reqstat_zone_add_indicator(ngx_conf_t *cf, ngx_command_t *cmd,
     void *conf)
 {
     ngx_int_t                         *i;
-    ngx_str_t                         *value, *name;
+    ngx_str_t                         *value;
     ngx_uint_t                         j;
     ngx_shm_zone_t                    *shm_zone;
     ngx_http_reqstat_ctx_t            *ctx;
-    ngx_http_reqstat_conf_t           *rlcf;
+    ngx_http_reqstat_conf_t           *rmcf;
+    ngx_http_reqstat_indicator_t      *indicator;
 
-    rlcf = conf;
+    rmcf = conf;
     value = cf->args->elts;
 
     shm_zone = ngx_shared_memory_add(cf, &value[1], 0,
@@ -495,10 +545,12 @@ ngx_http_reqstat_zone_add_indicator(ngx_conf_t *cf, ngx_command_t *cmd,
         return NGX_CONF_ERROR;
     }
 
-    rlcf->user_defined_str = ngx_array_create(cf->pool, cf->args->nelts - 2,
-                                              sizeof(ngx_str_t));
-    if (rlcf->user_defined_str == NULL) {
-        return NGX_CONF_ERROR;
+    if (rmcf->indicators == NULL) {
+        rmcf->indicators = ngx_array_create(cf->pool, cf->args->nelts - 2,
+                                        sizeof(ngx_http_reqstat_indicator_t));
+        if (rmcf->indicators == NULL) {
+            return NGX_CONF_ERROR;
+        }
     }
 
     for (j = 2; j < cf->args->nelts; j++) {
@@ -507,11 +559,11 @@ ngx_http_reqstat_zone_add_indicator(ngx_conf_t *cf, ngx_command_t *cmd,
             value[j].len--;
         }
 
-        name = ngx_array_push(rlcf->user_defined_str);
-        name->len = value[j].len;
-        name->data = value[j].data;
-
         i = ngx_array_push(ctx->user_defined);
+        if (i == NULL) {
+            return NGX_CONF_ERROR;
+        }
+
         *i = ngx_http_get_variable_index(cf, &value[j]);
         if (*i == NGX_ERROR) {
             ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
@@ -519,6 +571,15 @@ ngx_http_reqstat_zone_add_indicator(ngx_conf_t *cf, ngx_command_t *cmd,
                                &value[j]);
             return NGX_CONF_ERROR;
         }
+
+        indicator = ngx_array_push(rmcf->indicators);
+        if (indicator == NULL) {
+            return NGX_CONF_ERROR;
+        }
+
+        indicator->name = value[j];
+        indicator->index = *i;
+        indicator->slot = j - 2;
     }
 
     return NGX_CONF_OK;
@@ -1112,38 +1173,85 @@ ngx_http_reqstat_log_handler(ngx_http_request_t *r)
 static ngx_int_t
 ngx_http_reqstat_show_handler(ngx_http_request_t *r)
 {
-    ngx_int_t                     rc, *user, index;
-    ngx_buf_t                    *b;
-    ngx_uint_t                    i, j;
+    ngx_int_t                     rc;
+    ngx_uint_t                    json;
     ngx_array_t                  *display;
-    ngx_chain_t                  *tl, out, **cl;
-    ngx_queue_t                  *q;
-    ngx_shm_zone_t              **shm_zone;
-    ngx_http_reqstat_ctx_t       *ctx;
+    ngx_chain_t                  *cl, *out;
     ngx_http_reqstat_conf_t      *rlcf;
     ngx_http_reqstat_conf_t      *smcf;
-    ngx_http_reqstat_rbnode_t    *node;
 
     rlcf = ngx_http_get_module_loc_conf(r, ngx_http_reqstat_module);
     smcf = ngx_http_get_module_main_conf(r, ngx_http_reqstat_module);
 
+    json = (rlcf->show_format == NGX_HTTP_REQSTAT_FORMAT_JSON);
+
     display = rlcf->display == NULL ? smcf->monitor : rlcf->display;
-    if (display == NULL) {
+    if (display == NULL && !json) {
         r->headers_out.status = NGX_HTTP_NO_CONTENT;
         return ngx_http_send_header(r);
     }
 
+    /* the output is built first, so that a failure is still a proper 500 */
+
+    if (json) {
+        rc = ngx_http_reqstat_show_json(r, display, &out);
+
+    } else if (r == r->main && r->method == NGX_HTTP_HEAD) {
+        /* there is no Content-Length in CSV, so the rows are not needed */
+        out = NULL;
+        rc = NGX_OK;
+
+    } else {
+        rc = ngx_http_reqstat_show_csv(r, display, &out);
+    }
+
+    if (rc != NGX_OK) {
+        return NGX_HTTP_INTERNAL_SERVER_ERROR;
+    }
+
     r->headers_out.status = NGX_HTTP_OK;
     ngx_http_clear_content_length(r);
+
+    if (json) {
+        r->headers_out.content_type_len = sizeof("application/json") - 1;
+        ngx_str_set(&r->headers_out.content_type, "application/json");
+        r->headers_out.content_type_lowcase = NULL;
+
+        r->headers_out.content_length_n = 0;
+
+        for (cl = out; cl; cl = cl->next) {
+            r->headers_out.content_length_n += ngx_buf_size(cl->buf);
+        }
+    }
 
     rc = ngx_http_send_header(r);
     if (rc == NGX_ERROR || rc > NGX_OK || r->header_only) {
         return rc;
     }
 
+    return ngx_http_output_filter(r, out);
+}
+
+
+static ngx_int_t
+ngx_http_reqstat_show_csv(ngx_http_request_t *r, ngx_array_t *display,
+    ngx_chain_t **out)
+{
+    ngx_int_t                    *user, index;
+    ngx_buf_t                    *b;
+    ngx_uint_t                    i, j;
+    ngx_chain_t                  *tl, **cl;
+    ngx_queue_t                  *q;
+    ngx_shm_zone_t              **shm_zone;
+    ngx_http_reqstat_ctx_t       *ctx;
+    ngx_http_reqstat_conf_t      *rlcf;
+    ngx_http_reqstat_rbnode_t    *node;
+
+    rlcf = ngx_http_get_module_loc_conf(r, ngx_http_reqstat_module);
+
     shm_zone = display->elts;
 
-    cl = &out.next;
+    cl = out;
 
     for (i = 0; i < display->nelts; i++) {
 
@@ -1161,18 +1269,18 @@ ngx_http_reqstat_show_handler(ngx_http_request_t *r)
 
             tl = ngx_alloc_chain_link(r->pool);
             if (tl == NULL) {
-                return NGX_HTTP_INTERNAL_SERVER_ERROR;
+                return NGX_ERROR;
             }
 
             b = ngx_calloc_buf(r->pool);
             if (b == NULL) {
-                return NGX_HTTP_INTERNAL_SERVER_ERROR;
+                return NGX_ERROR;
             }
 
             tl->buf = b;
             b->start = ngx_pcalloc(r->pool, 512);
             if (b->start == NULL) {
-                return NGX_HTTP_INTERNAL_SERVER_ERROR;
+                return NGX_ERROR;
             }
 
             b->end = b->start + 512;
@@ -1225,19 +1333,352 @@ ngx_http_reqstat_show_handler(ngx_http_request_t *r)
 
     tl = ngx_alloc_chain_link(r->pool);
     if (tl == NULL) {
-        return NGX_HTTP_INTERNAL_SERVER_ERROR;
+        return NGX_ERROR;
     }
 
     tl->buf = ngx_calloc_buf(r->pool);
     if (tl->buf == NULL) {
-        return NGX_HTTP_INTERNAL_SERVER_ERROR;
+        return NGX_ERROR;
     }
 
-    tl->buf->last_buf = 1;
+    if (r == r->main) {
+        tl->buf->last_buf = 1;
+
+    } else {
+        tl->buf->sync = 1;
+    }
+
+    tl->buf->last_in_chain = 1;
     tl->next = NULL;
     *cl = tl;
 
-    return ngx_http_output_filter(r, out.next);
+    return NGX_OK;
+}
+
+
+static ngx_int_t
+ngx_http_reqstat_show_json(ngx_http_request_t *r, ngx_array_t *display,
+    ngx_chain_t **out)
+{
+    ngx_buf_t                    *b;
+    ngx_uint_t                    i;
+    ngx_chain_t                   head, *last;
+    ngx_shm_zone_t              **shm_zone;
+
+    head.buf = NULL;
+    head.next = NULL;
+    last = &head;
+
+    b = ngx_http_reqstat_json_reserve(r, &last, 1);
+    if (b == NULL) {
+        return NGX_ERROR;
+    }
+
+    *b->last++ = '[';
+
+    if (display) {
+        shm_zone = display->elts;
+
+        for (i = 0; i < display->nelts; i++) {
+            if (ngx_http_reqstat_show_json_zone(r, shm_zone[i], i == 0, &last)
+                != NGX_OK)
+            {
+                return NGX_ERROR;
+            }
+        }
+    }
+
+    b = ngx_http_reqstat_json_reserve(r, &last, sizeof("]\n") - 1);
+    if (b == NULL) {
+        return NGX_ERROR;
+    }
+
+    *b->last++ = ']';
+    *b->last++ = '\n';
+
+    b->last_buf = (r == r->main) ? 1 : 0;
+    b->last_in_chain = 1;
+
+    *out = head.next;
+
+    return NGX_OK;
+}
+
+
+static ngx_int_t
+ngx_http_reqstat_show_json_zone(ngx_http_request_t *r,
+    ngx_shm_zone_t *shm_zone, ngx_uint_t first, ngx_chain_t **last)
+{
+    size_t                          len, size, fixed;
+    ngx_buf_t                      *b;
+    ngx_str_t                       key;
+    ngx_uint_t                      i, nfields;
+    ngx_queue_t                    *q;
+    ngx_atomic_uint_t               value[NGX_HTTP_REQSTAT_MAX];
+    ngx_http_reqstat_ctx_t         *ctx;
+    ngx_http_reqstat_rbnode_t      *node;
+    ngx_http_reqstat_json_field_t   field[NGX_HTTP_REQSTAT_MAX];
+
+    ctx = shm_zone->data;
+
+    if (ngx_http_reqstat_json_fields(r, ctx, field, &nfields) != NGX_OK) {
+        return NGX_ERROR;
+    }
+
+    if (ngx_http_reqstat_json_row_fixed(field, nfields, &fixed) != NGX_OK) {
+        return NGX_ERROR;
+    }
+
+    if (ngx_http_reqstat_json_size(shm_zone->shm.name.len,
+                                   sizeof(",{\"zone\":\"\",\"rows\":[") - 1,
+                                   &size)
+        != NGX_OK)
+    {
+        return NGX_ERROR;
+    }
+
+    b = ngx_http_reqstat_json_reserve(r, last, size);
+    if (b == NULL) {
+        return NGX_ERROR;
+    }
+
+    if (!first) {
+        *b->last++ = ',';
+    }
+
+    b->last = ngx_cpymem(b->last, "{\"zone\":\"", sizeof("{\"zone\":\"") - 1);
+    b->last = ngx_http_reqstat_json_escape(b->last, shm_zone->shm.name.data,
+                                           shm_zone->shm.name.len);
+    b->last = ngx_cpymem(b->last, "\",\"rows\":[", sizeof("\",\"rows\":[") - 1);
+
+    ngx_str_null(&key);
+
+    first = 1;
+    q = NULL;
+
+    /*
+     * Requests in all workers take the same lock, so it is only held to copy
+     * a row. Nodes are recycled but never leave the queue, so the position is
+     * still valid when the lock is taken again.
+     */
+
+    for ( ;; ) {
+        ngx_shmtx_lock(&ctx->shpool->mutex);
+
+        if (q == NULL) {
+            q = ngx_queue_head(&ctx->sh->queue);
+        }
+
+        if (q == ngx_queue_sentinel(&ctx->sh->queue)) {
+            ngx_shmtx_unlock(&ctx->shpool->mutex);
+            break;
+        }
+
+        node = ngx_queue_data(q, ngx_http_reqstat_rbnode_t, queue);
+
+        if (node->conn_total == 0) {
+            q = ngx_queue_next(q);
+            ngx_shmtx_unlock(&ctx->shpool->mutex);
+            continue;
+        }
+
+        len = node->len;
+
+        if (len > key.len) {
+            ngx_shmtx_unlock(&ctx->shpool->mutex);
+
+            /* keys added before a reload can be longer than key_len */
+
+            key.len = ngx_max(len, (size_t) ctx->key_len);
+            key.data = ngx_pnalloc(r->pool, key.len);
+            if (key.data == NULL) {
+                return NGX_ERROR;
+            }
+
+            continue;
+        }
+
+        if (len) {
+            ngx_memcpy(key.data, node->data, len);
+        }
+
+        for (i = 0; i < nfields; i++) {
+            value[i] = *NGX_HTTP_REQSTAT_REQ_FIELD(node, field[i].offset);
+        }
+
+        q = ngx_queue_next(q);
+
+        ngx_shmtx_unlock(&ctx->shpool->mutex);
+
+        if (ngx_http_reqstat_json_size(len, fixed, &size) != NGX_OK) {
+            return NGX_ERROR;
+        }
+
+        b = ngx_http_reqstat_json_reserve(r, last, size);
+        if (b == NULL) {
+            return NGX_ERROR;
+        }
+
+        b->last = ngx_http_reqstat_json_row(b->last, first, key.data, len,
+                                            value, field, nfields);
+        first = 0;
+    }
+
+    b = ngx_http_reqstat_json_reserve(r, last, sizeof("]}") - 1);
+    if (b == NULL) {
+        return NGX_ERROR;
+    }
+
+    *b->last++ = ']';
+    *b->last++ = '}';
+
+    return NGX_OK;
+}
+
+
+/* the fields of a zone, in the CSV order and without repeated names */
+
+static ngx_int_t
+ngx_http_reqstat_json_fields(ngx_http_request_t *r, ngx_http_reqstat_ctx_t *ctx,
+    ngx_http_reqstat_json_field_t *field, ngx_uint_t *nfields)
+{
+    off_t                         offset;
+    size_t                        size;
+    u_char                       *p;
+    ngx_int_t                    *user, *variable, *indicator;
+    ngx_str_t                     name, label;
+    ngx_uint_t                    i, j, n, index, extra, builtin;
+    ngx_http_variable_t          *v;
+    ngx_http_reqstat_conf_t      *rlcf;
+    ngx_http_core_main_conf_t    *cmcf;
+
+    rlcf = ngx_http_get_module_loc_conf(r, ngx_http_reqstat_module);
+    cmcf = ngx_http_get_module_main_conf(r, ngx_http_core_module);
+
+    v = cmcf->variables.elts;
+
+    extra = ctx->user_defined ? ctx->user_defined->nelts : 0;
+    indicator = extra ? ctx->user_defined->elts : NULL;
+
+    user = rlcf->user_select ? rlcf->user_select->elts : NULL;
+    variable = rlcf->user_variable ? rlcf->user_variable->elts : NULL;
+    n = user ? rlcf->user_select->nelts : NGX_HTTP_REQSTAT_RSRV + extra;
+
+    *nfields = 0;
+
+    for (i = 0; i < n; i++) {
+        index = user ? (ngx_uint_t) user[i] : i;
+        builtin = (index < NGX_HTTP_REQSTAT_RSRV);
+
+        if (builtin) {
+            name = REQSTAT_RSRV_VARIABLES[index].name;
+            offset = ngx_http_reqstat_fields[index];
+
+        } else {
+            index -= NGX_HTTP_REQSTAT_RSRV;
+
+            if (user) {
+                for (index = 0; index < extra; index++) {
+                    if (indicator[index] == variable[i]) {
+                        break;
+                    }
+                }
+            }
+
+            if (index >= extra) {
+                /* this zone does not have the selected indicator */
+                continue;
+            }
+
+            name = v[indicator[index]].name;
+            offset = NGX_HTTP_REQSTAT_EXTRA(index);
+        }
+
+        if (ngx_http_reqstat_json_size(name.len, sizeof(",\"$\":") - 1, &size)
+            != NGX_OK)
+        {
+            return NGX_ERROR;
+        }
+
+        label.data = ngx_pnalloc(r->pool, size);
+        if (label.data == NULL) {
+            return NGX_ERROR;
+        }
+
+        p = label.data;
+        *p++ = ',';
+        *p++ = '"';
+
+        if (!builtin) {
+            *p++ = '$';
+        }
+
+        p = ngx_http_reqstat_json_escape(p, name.data, name.len);
+        *p++ = '"';
+        *p++ = ':';
+
+        label.len = p - label.data;
+
+        for (j = 0; j < *nfields; j++) {
+            if (field[j].label.len == label.len
+                && ngx_memcmp(field[j].label.data, label.data, label.len) == 0)
+            {
+                break;
+            }
+        }
+
+        if (j < *nfields) {
+            continue;
+        }
+
+        field[j].label = label;
+        field[j].offset = offset;
+        (*nfields)++;
+    }
+
+    return NGX_OK;
+}
+
+
+/* returns a buffer with room for size bytes, added to the chain if needed */
+
+static ngx_buf_t *
+ngx_http_reqstat_json_reserve(ngx_http_request_t *r, ngx_chain_t **last,
+    size_t size)
+{
+    ngx_buf_t    *b;
+    ngx_chain_t  *cl;
+
+    b = (*last)->buf;
+
+    if (b && (size_t) (b->end - b->last) >= size) {
+        return b;
+    }
+
+    b = ngx_create_temp_buf(r->pool,
+                            ngx_max(size, NGX_HTTP_REQSTAT_JSON_CHUNK));
+    if (b == NULL) {
+        return NULL;
+    }
+
+    if ((*last)->buf && ngx_buf_size((*last)->buf) == 0) {
+        /* an empty buffer in the chain would be an error in the output */
+        (*last)->buf = b;
+        return b;
+    }
+
+    cl = ngx_alloc_chain_link(r->pool);
+    if (cl == NULL) {
+        return NULL;
+    }
+
+    cl->buf = b;
+    cl->next = NULL;
+
+    (*last)->next = cl;
+    *last = cl;
+
+    return b;
 }
 
 

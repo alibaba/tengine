@@ -9,6 +9,12 @@
 #define NGX_HTTP_REQSTAT_USER    NGX_HTTP_REQSTAT_MAX - NGX_HTTP_REQSTAT_RSRV
 
 
+#define NGX_HTTP_REQSTAT_FORMAT_CSV     0
+#define NGX_HTTP_REQSTAT_FORMAT_JSON    1
+
+#define NGX_HTTP_REQSTAT_JSON_CHUNK     16384
+
+
 #define variable_index(str, index)  { ngx_string(str), index }
 
 typedef struct ngx_http_reqstat_rbnode_s ngx_http_reqstat_rbnode_t;
@@ -68,13 +74,22 @@ struct ngx_http_reqstat_rbnode_s {
 
 
 typedef struct {
+    ngx_str_t                    name;
+    ngx_int_t                    index;     /* of the variable */
+    ngx_uint_t                   slot;      /* in the counters of the zone */
+} ngx_http_reqstat_indicator_t;
+
+
+typedef struct {
     ngx_flag_t                   lazy;
+    ngx_uint_t                   show_format;
     ngx_array_t                 *monitor;
     ngx_array_t                 *display;
     ngx_array_t                 *bypass;
     ngx_int_t                    index;
     ngx_array_t                 *user_select;
-    ngx_array_t                 *user_defined_str;
+    ngx_array_t                 *user_variable;
+    ngx_array_t                 *indicators;   /* of all zones */
 } ngx_http_reqstat_conf_t;
 
 
